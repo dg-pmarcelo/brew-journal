@@ -53,7 +53,7 @@ function load() {
   return { beans: [], brews: [], draft: newDraft() };
 }
 let S = load();
-const ui = { tab: 'brew', modal: null };
+const ui = { tab: 'brew', modal: null, hints: new Set() };
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify({ version: 1, ...S })); } catch (e) { toast('Storage full or blocked'); } };
 
 const sortedBrews = () => [...S.brews].sort((a, b) => b.ts - a.ts);
@@ -146,48 +146,70 @@ function download(name, text, type) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+/* ---------- hints ---------- */
+const HINTS = {
+  grind: 'Baratza Encore click number. Higher = coarser. Moka pot usually sits around 12–16. Change 1 click at a time.',
+  dose: 'Grams of dry coffee in the basket. Level it, do not tamp.',
+  waterLevel: 'How full the base is. Fill to just below the safety valve, never above it. Or type grams/mL.',
+  heatMod: 'What you do to the flame after it starts. "Med -> Drop Low": start at medium, then turn to low. "On/Off Surfing": pulse the burner to keep a gentle flow.',
+  puck: 'How you prepared the grounds: level shake, finger swipe, WDT (stirring with a needle to break clumps), or a paper filter on top.',
+  tFirstDrop: 'Seconds from START (heat on) until the first coffee drips out. Filled in for you by the timer.',
+  tTotal: 'Seconds from first drop until you cut the heat. Filled in for you by the timer.',
+  yield: 'Weight (g) or volume (mL) of coffee in the top chamber. Yield ÷ dose gives the ratio shown in Insights.',
+  leftoverG: 'Water still in the base after brewing. A lot of leftover water can mean it sputtered or the seal leaks.',
+  end: 'How the brew finished. Blonde transition: stream turns pale. First gurgle: pot starts to hiss. Sputtered: spitting, uneven flow.',
+  quench: 'Whether you cooled the base with cold water to stop extraction right away.',
+  extraction: 'How it tastes. 1 = sour or thin (under-extracted), 3 = balanced, 5 = bitter or harsh (over-extracted).',
+  body: 'Mouthfeel. Watery: thin. Syrupy: smooth and full. Heavy/Muddy: thick and gritty.',
+  issues: 'Tap anything that stood out. These feed the suggestion rules.',
+  scatter: 'Each dot is a brew. X is grind, Y is total brew time. Green dots rated well and red dots rated poorly. Look for where green clusters.',
+  ratio: 'Yield ÷ coffee dose over time. A steady line means a repeatable brew.',
+};
+const info = k => `<button type="button" class="info${ui.hints.has(k) ? ' on' : ''}" data-hint="${k}" aria-label="What is this?">ⓘ</button>`;
+const hintOf = k => ui.hints.has(k) ? `<div class="hint">${esc(HINTS[k])}</div>` : '';
+
 /* ---------- form components ---------- */
 const pills = (scope, field, opts, cur, o = {}) => `<div class="pills">${opts.map(v => {
   const on = o.multi ? (cur || []).includes(v) : cur === v;
   return `<button type="button" class="pill${on ? ' on' : ''}" data-scope="${scope}" data-${o.multi ? 'multi' : 'pill'}="${field}" data-val="${esc(v)}"${o.req ? ' data-req="1"' : ''}>${esc(v)}</button>`;
 }).join('')}</div>`;
-const stepper = (scope, field, val, step, label, min, max) => `<div class="stepper">
+const stepper = (scope, field, val, step, label, min, max, key) => `<div class="stepper">
   <button type="button" data-scope="${scope}" data-step="${field}" data-d="${-step}" data-min="${min}" data-max="${max}" aria-label="decrease ${label}">−</button>
-  <div class="val"><b>${val == null ? '–' : val}</b><span>${label}</span></div>
+  <div class="val"><b>${val == null ? '–' : val}</b><span>${label} ${info(key)}</span></div>
   <button type="button" data-scope="${scope}" data-step="${field}" data-d="${step}" data-min="${min}" data-max="${max}" aria-label="increase ${label}">+</button></div>`;
-const field = (scope, f, val, label, type = 'num', extra = '') => `<label class="f">${label}</label>
-  <input ${type === 'num' ? 'type="number" inputmode="decimal" step="any"' : 'type="text"'} data-scope="${scope}" data-in="${f}" data-type="${type}" value="${esc(val ?? '')}" ${extra}>`;
+const field = (scope, f, val, label, type = 'num', extra = '', key = '') => `<label class="f">${label} ${key ? info(key) : ''}</label>
+  <input ${type === 'num' ? 'type="number" inputmode="decimal" step="any"' : 'type="text"'} data-scope="${scope}" data-in="${f}" data-type="${type}" value="${esc(val ?? '')}" ${extra}>${key ? hintOf(key) : ''}`;
 
 function inputsForm(sc, o) {
   return `
-  <div class="two">${stepper(sc, 'grind', o.grind, 1, 'Grind (Encore clicks)', 1, 40)}${stepper(sc, 'coffeeDose', o.coffeeDose, 0.5, 'Dose (g)', 5, 60)}</div>
+  <div class="two">${stepper(sc, 'grind', o.grind, 1, 'Grind (clicks)', 1, 40, 'grind')}${stepper(sc, 'coffeeDose', o.coffeeDose, 0.5, 'Dose (g)', 5, 60, 'dose')}</div>${hintOf('grind')}${hintOf('dose')}
   <h3>Water temp</h3>${pills(sc, 'waterTemp', OPT.temp, o.waterTemp)}
-  <h3>Water level</h3>${pills(sc, 'waterLevel', OPT.level, o.waterLevel)}
+  <h3>Water level ${info('waterLevel')}</h3>${hintOf('waterLevel')}${pills(sc, 'waterLevel', OPT.level, o.waterLevel)}
   ${field(sc, 'waterLevel', o.waterLevel, 'or custom (e.g. 190g / 200mL)', 'text')}
   <h3>Heat profile</h3>
   <div class="small muted" style="margin-bottom:6px">Initial heat</div>${pills(sc, 'heatInitial', OPT.heatInit, o.heatInitial)}
-  <div class="small muted" style="margin:10px 0 6px">Modulation</div>${pills(sc, 'heatMod', OPT.heatMod, o.heatMod)}
-  <h3>Puck prep</h3>${pills(sc, 'puckPrep', OPT.puck, o.puckPrep, { multi: true })}`;
+  <div class="small muted" style="margin:10px 0 6px">Modulation ${info('heatMod')}</div>${hintOf('heatMod')}${pills(sc, 'heatMod', OPT.heatMod, o.heatMod)}
+  <h3>Puck prep ${info('puck')}</h3>${hintOf('puck')}${pills(sc, 'puckPrep', OPT.puck, o.puckPrep, { multi: true })}`;
 }
 function finishForm(sc, o) {
   return `
-  <div class="row"><div class="grow">${field(sc, 'tFirstDrop', o.tFirstDrop, 'Time to first drop (s)')}</div><div class="grow">${field(sc, 'tTotal', o.tTotal, 'Total brew time (s)')}</div></div>
-  <div class="row"><div class="grow">${field(sc, 'yield', o.yield, 'Yield (g or mL)')}</div><div class="grow">${field(sc, 'leftoverG', o.leftoverG, 'Leftover water in base (g)')}</div></div>
-  <h3>End state</h3>${pills(sc, 'endState', OPT.end, o.endState)}
-  <div class="tglrow gap"><span>Cold-water quench used</span>
-    <button type="button" class="pill${o.quench ? ' on' : ''}" data-scope="${sc}" data-bool="quench">${o.quench ? 'Yes' : 'No'}</button></div>`;
+  <div class="row"><div class="grow">${field(sc, 'tFirstDrop', o.tFirstDrop, 'Time to first drop (s)', 'num', '', 'tFirstDrop')}</div><div class="grow">${field(sc, 'tTotal', o.tTotal, 'Total brew time (s)', 'num', '', 'tTotal')}</div></div>
+  <div class="row"><div class="grow">${field(sc, 'yield', o.yield, 'Yield (g or mL)', 'num', '', 'yield')}</div><div class="grow">${field(sc, 'leftoverG', o.leftoverG, 'Leftover water (g)', 'num', '', 'leftoverG')}</div></div>
+  <h3>End state ${info('end')}</h3>${hintOf('end')}${pills(sc, 'endState', OPT.end, o.endState)}
+  <div class="tglrow gap"><span>Cold-water quench ${info('quench')}</span>
+    <button type="button" class="pill${o.quench ? ' on' : ''}" data-scope="${sc}" data-bool="quench">${o.quench ? 'Yes' : 'No'}</button></div>${hintOf('quench')}`;
 }
 function tasteForm(sc, o) {
   const ex = o.extraction;
   return `
   <h3>Overall rating</h3>
   <div class="stars">${[1, 2, 3, 4, 5].map(n => `<button type="button" class="${o.rating >= n ? 'on' : ''}" data-scope="${sc}" data-star="${n}" aria-label="${n} stars">★</button>`).join('')}</div>
-  <h3>Extraction <span class="small" style="text-transform:none;letter-spacing:0">${ex == null ? '(not set)' : ''}</span></h3>
+  <h3>Extraction <span class="small" style="text-transform:none;letter-spacing:0">${ex == null ? '(not set)' : ''}</span> ${info('extraction')}</h3>${hintOf('extraction')}
   <input type="range" min="1" max="5" step="1" value="${ex ?? 3}" data-scope="${sc}" data-range="extraction" style="opacity:${ex == null ? .45 : 1}">
   <div class="row between small muted"><span>1 Sour</span><span>3 Balanced</span><span>5 Bitter</span></div>
   ${ex != null ? `<button type="button" class="btn ghost sm" style="margin-top:6px" data-scope="${sc}" data-clearex="1">Clear extraction</button>` : ''}
-  <h3>Body</h3>${pills(sc, 'body', OPT.body, o.body)}
-  <h3>Issues</h3>${pills(sc, 'issues', OPT.issues, o.issues, { multi: true })}
+  <h3>Body ${info('body')}</h3>${hintOf('body')}${pills(sc, 'body', OPT.body, o.body)}
+  <h3>Issues ${info('issues')}</h3>${hintOf('issues')}${pills(sc, 'issues', OPT.issues, o.issues, { multi: true })}
   <label class="f">Notes</label><textarea data-scope="${sc}" data-in="notes" data-type="text">${esc(o.notes || '')}</textarea>`;
 }
 
@@ -314,8 +336,8 @@ function viewInsights() {
     <div class="tile"><b>${all.length}</b><span>brews</span></div>
     <div class="tile"><b>${rated.length ? avg(rated.map(b => b.rating)).toFixed(1) : '–'}</b><span>avg rating</span></div>
     <div class="tile"><b>${best ? best[0] : '–'}</b><span>best grind${best ? ` (${best[1].toFixed(1)}★)` : ''}</span></div></div>
-    <div class="card"><h3 style="margin-top:0">Grind vs. brew time</h3>${scatter(all)}</div>
-    <div class="card"><h3 style="margin-top:0">Yield ratio trend</h3>${lineChart(all)}</div>
+    <div class="card"><h3 style="margin-top:0">Grind vs. brew time ${info('scatter')}</h3>${hintOf('scatter')}${scatter(all)}</div>
+    <div class="card"><h3 style="margin-top:0">Yield ratio trend ${info('ratio')}</h3>${hintOf('ratio')}${lineChart(all)}</div>
     <div class="card"><h3 style="margin-top:0">Suggestions</h3>`;
   const recent = rated.slice(0, 3);
   if (!recent.length) h += '<div class="muted">Rate a few brews to get suggestions.</div>';
@@ -480,8 +502,9 @@ function importJSON(text) {
 
 /* ---------- events ---------- */
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-act],[data-pill],[data-multi],[data-step],[data-star],[data-bool],[data-clearex]'); if (!t) return;
+  const t = e.target.closest('[data-act],[data-pill],[data-multi],[data-step],[data-star],[data-bool],[data-clearex],[data-hint]'); if (!t) return;
   const sc = t.dataset.scope, ds = t.dataset;
+  if (ds.hint) { ui.hints.has(ds.hint) ? ui.hints.delete(ds.hint) : ui.hints.add(ds.hint); return ui.modal ? renderModal() : render(); }
   if (ds.pill) { const o = target(sc); o[ds.pill] = (o[ds.pill] === ds.val && !ds.req) ? null : ds.val; persistScope(sc); return refresh(sc); }
   if (ds.multi) { const o = target(sc), a = o[ds.multi] || (o[ds.multi] = []), i = a.indexOf(ds.val); i < 0 ? a.push(ds.val) : a.splice(i, 1); persistScope(sc); return refresh(sc); }
   if (ds.step) {

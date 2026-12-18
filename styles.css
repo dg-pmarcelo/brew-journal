@@ -53,8 +53,8 @@ button{font:inherit;color:inherit}
 
 /* stepper */
 .stepper{display:flex;align-items:center;gap:10px;background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:8px}
-.stepper button{width:68px;height:68px;border-radius:12px;border:1px solid var(--line);background:var(--surface2);font-size:2rem;line-height:1;cursor:pointer}
-.stepper button:active{filter:brightness(1.25)}
+.stepper > button{width:68px;height:68px;border-radius:12px;border:1px solid var(--line);background:var(--surface2);font-size:2rem;line-height:1;cursor:pointer}
+.stepper > button:active{filter:brightness(1.25)}
 .stepper .val{flex:1;text-align:center}
 .stepper .val b{font-size:2.2rem;font-weight:600;display:block;line-height:1.1}
 .stepper .val span{font-size:.75rem;color:var(--muted);text-transform:uppercase;letter-spacing:.08em}
@@ -114,3 +114,7 @@ svg.chart .grid{stroke:var(--line);stroke-width:1}
   transition:opacity .2s;z-index:50;max-width:90vw}
 #toast.show{opacity:1}
 .empty{text-align:center;padding:30px 10px;color:var(--muted)}
+
+.info{background:none;border:0;color:var(--muted);font-size:1rem;padding:0 6px;min-width:32px;min-height:32px;vertical-align:middle;cursor:pointer;text-transform:none;letter-spacing:0}
+.info.on{color:var(--accent)}
+.hint{background:var(--surface2);border:1px solid var(--line);border-left:3px solid var(--accent-dim);border-radius:10px;padding:8px 12px;margin:6px 0;font-size:.85rem;color:var(--text)}
