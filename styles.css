@@ -52,13 +52,19 @@ button{font:inherit;color:inherit}
 .pill.sm{min-height:36px;padding:0 12px;font-size:.85rem}
 
 /* stepper */
-.stepper{display:flex;align-items:center;gap:10px;background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:8px}
-.stepper > button{width:68px;height:68px;border-radius:12px;border:1px solid var(--line);background:var(--surface2);font-size:2rem;line-height:1;cursor:pointer}
+.stepper{display:grid;grid-template-columns:1fr 1fr;grid-template-areas:"val val" "dec inc";gap:8px;background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:10px}
+.stepper.changed{border-color:var(--accent-dim)}
+.stepper .val{grid-area:val}
+.stepper > button:nth-of-type(1){grid-area:dec}
+.stepper > button:nth-of-type(2){grid-area:inc}
+.was{display:block;font-style:normal;font-size:.72rem;color:var(--accent);margin-top:2px}
+.was.inline{display:inline;margin-left:6px}
+.stepper > button{height:60px;border-radius:12px;border:1px solid var(--line);background:var(--surface2);font-size:2rem;line-height:1;cursor:pointer}
 .stepper > button:active{filter:brightness(1.25)}
 .stepper .val{flex:1;text-align:center}
-.stepper .val b{font-size:2.2rem;font-weight:600;display:block;line-height:1.1}
-.stepper .val span{font-size:.75rem;color:var(--muted);text-transform:uppercase;letter-spacing:.08em}
-.two{display:grid;grid-template-columns:1fr;gap:10px}
+.stepper .val b{font-size:2rem;font-weight:600;display:block;line-height:1.1}
+.stepper .val span{font-size:.75rem;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 
 /* inputs */
 input[type=text],input[type=number],input[type=date],input[type=datetime-local],select,textarea{
@@ -72,14 +78,12 @@ input[type=range]{width:100%;height:44px;accent-color:var(--accent)}
 /* phases */
 .phases{display:flex;gap:6px;margin:10px 0 14px}
 .phases button{flex:1;min-height:44px;border-radius:12px;border:1px solid var(--line);background:var(--surface);color:var(--muted);font-size:.85rem}
+.phases button.done{color:var(--good)}
 .phases button.on{color:var(--accent);border-color:var(--accent-dim);background:#241f17}
 .timer{text-align:center;padding:22px 10px}
 .timer .big{font-size:4.2rem;font-weight:300;font-variant-numeric:tabular-nums;letter-spacing:-.02em;line-height:1.1}
 .timer .lbl{color:var(--muted);font-size:.85rem;margin-top:2px}
 .bigbtn{min-height:110px;font-size:1.6rem;letter-spacing:.06em;border-radius:20px}
-.stars{display:flex;gap:6px}
-.stars button{flex:1;min-height:52px;background:var(--surface2);border:1px solid var(--line);border-radius:12px;font-size:1.4rem;color:var(--muted)}
-.stars button.on{color:var(--warn);border-color:#4a4426}
 .wake{font-size:.75rem;color:var(--muted)} .wake.on{color:var(--good)}
 
 /* history */
@@ -128,3 +132,14 @@ svg.chart .grid{stroke:var(--line);stroke-width:1}
 .sechead .fold{flex:1;width:auto}
 .sec-title{font-size:1.15rem;font-weight:600}
 .addbtn{flex:none;min-height:46px;padding:0 20px;white-space:nowrap}
+
+.timer.focus{padding:56px 10px}
+.timer.focus .big{font-size:5.6rem}
+.actionbar{position:fixed;left:0;right:0;bottom:calc(61px + env(safe-area-inset-bottom));max-width:560px;margin:0 auto;padding:22px 14px 10px;
+  display:flex;gap:10px;background:linear-gradient(transparent,var(--bg) 40%);z-index:15}
+.actionbar .btn{flex:1;width:auto}
+.actionbar .btn.ghost{flex:.6;background:var(--surface)}
+.actionbar .bigbtn{min-height:84px;font-size:1.4rem}
+#view.has-action{padding-bottom:calc(200px + env(safe-area-inset-bottom))}
+.more{margin-top:18px}
+.more summary{color:var(--muted);font-size:.85rem;cursor:pointer;padding:10px 0}

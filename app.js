@@ -3,7 +3,6 @@
 
 /* ---------- constants ---------- */
 const KEY = 'brewjournal.v1';
-const EQUIP = { grinder: 'Baratza Encore' };
 const OPT = {
   puck: ['Level shake', 'Finger swipe', 'WDT', 'Filter paper'],
   heatInit: ['Low', 'Med-Low', 'Med'],
@@ -71,7 +70,7 @@ let S = load();
 const PREFS_KEY = 'brewjournal.prefs';
 const prefs = (() => { try { return JSON.parse(localStorage.getItem(PREFS_KEY)) || {}; } catch (e) { return {}; } })();
 const setPref = (k, v) => { prefs[k] = v; try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch (e) { /* ignore */ } };
-const ui = { tab: 'brew', modal: null, hints: new Set() };
+const ui = { tab: 'brew', modal: null, hints: new Set(), tasteOpen: false };
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify({ version: 1, schema: SCHEMA, ...S })); } catch (e) { toast('Storage full or blocked'); } };
 
 const sortedBrews = () => [...S.brews].sort((a, b) => b.ts - a.ts);
@@ -229,21 +228,34 @@ const pills = (scope, field, opts, cur, o = {}) => `<div class="pills">${opts.ma
   const on = o.multi ? (cur || []).includes(v) : String(cur) === String(v);
   return `<button type="button" class="pill${on ? ' on' : ''}" data-scope="${scope}" data-${o.multi ? 'multi' : 'pill'}="${field}" data-val="${esc(v)}"${o.req ? ' data-req="1"' : ''}>${esc(v)}</button>`;
 }).join('')}</div>`;
-const stepper = (scope, field, val, step, label, min, max, key, def) => `<div class="stepper">
+const stepper = (scope, field, val, step, label, min, max, key, def, was = '') => `<div class="stepper${was ? ' changed' : ''}">
+  <div class="val"><b>${val == null ? '–' : val}</b><span>${label} ${info(key)}</span>${was ? `<em class="was">was ${esc(was)}</em>` : ''}</div>
   <button type="button" data-scope="${scope}" data-step="${field}" data-d="${-step}" data-min="${min}" data-max="${max}" data-def="${def}" aria-label="decrease ${label}">−</button>
-  <div class="val"><b>${val == null ? '–' : val}</b><span>${label} ${info(key)}</span></div>
   <button type="button" data-scope="${scope}" data-step="${field}" data-d="${step}" data-min="${min}" data-max="${max}" data-def="${def}" aria-label="increase ${label}">+</button></div>`;
+// After Clone, show what yesterday's brew had for any value you've changed.
+const wasOf = (sc, o, f, unit = '') => {
+  const l = sortedBrews()[0];
+  if (sc !== 'draft' || !o.cloned || !l || o[f] == null || o[f] === l[f]) return '';
+  return l[f] == null ? '–' : l[f] + unit;
+};
+const wasTag = (sc, o, f) => {
+  const l = sortedBrews()[0];
+  if (sc !== 'draft' || !o.cloned || !l) return '';
+  const cur = o[f], prev = l[f];
+  if (Array.isArray(cur)) return [...cur].sort().join() === [...(prev || [])].sort().join() ? '' : `<em class="was inline">was ${esc((prev || []).join(', ') || 'none')}</em>`;
+  return cur == null || cur === prev ? '' : `<em class="was inline">was ${esc(prev ?? '–')}</em>`;
+};
 const field = (scope, f, val, label, type = 'num', extra = '', key = '') => `<label class="f">${label} ${key ? info(key) : ''}</label>
   <input ${type === 'num' ? 'type="number" inputmode="decimal" step="any"' : 'type="text"'} data-scope="${scope}" data-in="${f}" data-type="${type}" value="${esc(val ?? '')}" ${extra}>${key ? hintOf(key) : ''}`;
 
 function inputsForm(sc, o) {
   return `
-  <div class="two">${stepper(sc, 'grind', o.grind, 1, 'Grind (clicks)', 1, 40, 'grind', 14)}${stepper(sc, 'coffeeDose', o.coffeeDose, 0.5, 'Dose (g)', 5, 60, 'dose', 20)}</div>${hintOf('grind')}${hintOf('dose')}
-  <div class="two" style="margin-top:10px">${stepper(sc, 'waterTemp', o.waterTemp, 5, 'Water temp (°C)', 20, 100, 'waterTemp', 95)}${stepper(sc, 'waterAmount', o.waterAmount, 10, 'Water (g/mL)', 50, 700, 'waterAmount', 250)}</div>${hintOf('waterTemp')}${hintOf('waterAmount')}
+  <div class="two">${stepper(sc, 'grind', o.grind, 1, 'Grind (clicks)', 1, 40, 'grind', 14, wasOf(sc, o, 'grind'))}${stepper(sc, 'coffeeDose', o.coffeeDose, 0.5, 'Dose (g)', 5, 60, 'dose', 20, wasOf(sc, o, 'coffeeDose', 'g'))}</div>${hintOf('grind')}${hintOf('dose')}
+  <div class="two" style="margin-top:10px">${stepper(sc, 'waterTemp', o.waterTemp, 5, 'Water temp (°C)', 20, 100, 'waterTemp', 95, wasOf(sc, o, 'waterTemp', '°C'))}${stepper(sc, 'waterAmount', o.waterAmount, 10, 'Water (g/mL)', 50, 700, 'waterAmount', 250, wasOf(sc, o, 'waterAmount', 'g'))}</div>${hintOf('waterTemp')}${hintOf('waterAmount')}
   <h3>Heat profile</h3>
-  <div class="small muted" style="margin-bottom:6px">Initial heat</div>${pills(sc, 'heatInitial', OPT.heatInit, o.heatInitial)}
-  <div class="small muted" style="margin:10px 0 6px">Modulation ${info('heatMod')}</div>${hintOf('heatMod')}${pills(sc, 'heatMod', OPT.heatMod, o.heatMod)}
-  <h3>Puck prep ${info('puck')}</h3>${hintOf('puck')}${pills(sc, 'puckPrep', OPT.puck, o.puckPrep, { multi: true })}`;
+  <div class="small muted" style="margin-bottom:6px">Initial heat ${wasTag(sc, o, 'heatInitial')}</div>${pills(sc, 'heatInitial', OPT.heatInit, o.heatInitial)}
+  <div class="small muted" style="margin:10px 0 6px">Modulation ${info('heatMod')} ${wasTag(sc, o, 'heatMod')}</div>${hintOf('heatMod')}${pills(sc, 'heatMod', OPT.heatMod, o.heatMod)}
+  <h3>Puck prep ${info('puck')} ${wasTag(sc, o, 'puckPrep')}</h3>${hintOf('puck')}${pills(sc, 'puckPrep', OPT.puck, o.puckPrep, { multi: true })}`;
 }
 function finishForm(sc, o) {
   const lo = leftover(o);
@@ -283,61 +295,78 @@ function changedCount(d) {
   if (!latest || !d.cloned) return [];
   return diffs(latest, d, true);
 }
+function bagCard(bean) {
+  if (!bean) return `<div class="card accent"><div class="banner"><div><div class="title">No active bag</div><div class="small muted">Add a bag so brews link to it.</div></div>
+    <button class="btn sm" data-act="tab" data-tab="beans">Add bag</button></div></div>`;
+  const off = bean.roastDate ? ` · ${daysOff(bean, Date.now())}d off roast` : '';
+  if (prefs.infoCollapsed) return `<div class="card accent"><button type="button" class="fold" data-act="toggleInfo" aria-expanded="false"><span class="grow"><b>${esc(bean.name)}</b><span class="muted small"> · ${activePot() ? esc(activePot().name) : 'no pot'}${off}</span></span><span class="muted">▸</span></button></div>`;
+  return `<div class="card accent"><button type="button" class="fold" data-act="toggleInfo" aria-expanded="true"><span class="grow small muted">Active bag</span><span class="muted">▾</span></button>
+    <div class="title">${esc(bean.name)}</div><div class="small muted">${esc(bean.roaster)} · ${esc(bean.roastLevel)}${off}</div>
+    <div class="small muted" style="margin-top:4px">${baselineLine(bean)}</div>${potLine()}
+    <button class="btn sm ghost gap" data-act="tab" data-tab="beans">Change bag or pot</button></div>`;
+}
+function phaseStrip(d) {
+  const done = i => i + 1 < d.phase || (i === 1 && d.tTotal != null);
+  return `<div class="phases">${['Prep', 'Timer', 'Finish', 'Add-ins'].map((l, i) => {
+    const cur = d.phase === i + 1, ok = !cur && done(i);
+    return `<button class="${cur ? 'on' : ok ? 'done' : ''}" data-act="phase" data-n="${i + 1}">${ok ? '✓' : i + 1} · ${l}</button>`;
+  }).join('')}</div>`;
+}
 function viewBrew() {
   const d = S.draft, bean = activeBean(), latest = sortedBrews()[0];
   const pend = sortedBrews().filter(isPending);
-  let h = `<div class="row between"><div><h1 style="font-size:1.3rem">☕ Brew</h1><div class="small muted">${activePot() ? esc(activePot().name) + ' · ' + potSize(activePot()) : 'No moka pot set'} · ${EQUIP.grinder}</div></div><span id="wake" class="wake"></span></div><div class="gap"></div>`;
+  const focus = d.phase === 2 && timerRunning();   // while brewing, show only the timer
+  let h = `<div class="row between"><h1 style="font-size:1.3rem">☕ Brew</h1><span id="wake" class="wake"></span></div><div class="gap"></div>`;
 
-  h += bean ? (prefs.infoCollapsed
-    ? `<div class="card accent"><button type="button" class="fold" data-act="toggleInfo" aria-expanded="false"><span class="grow"><b>${esc(bean.name)}</b><span class="muted small"> · ${activePot() ? esc(activePot().name) : 'no pot'}${bean.roastDate ? ` · ${daysOff(bean, Date.now())}d off roast` : ''}</span></span><span class="muted">▸</span></button></div>`
-    : `<div class="card accent"><button type="button" class="fold" data-act="toggleInfo" aria-expanded="true"><span class="grow small muted">Active bag</span><span class="muted">▾</span></button>
-    <div class="title">${esc(bean.name)}</div><div class="small muted">${esc(bean.roaster)} · ${esc(bean.roastLevel)}${bean.roastDate ? ` · ${daysOff(bean, Date.now())}d off roast` : ''}</div>
-    <div class="small muted" style="margin-top:4px">${baselineLine(bean)}</div>${potLine()}
-    <button class="btn sm ghost gap" data-act="tab" data-tab="beans">Change bag or pot</button></div>`)
-    : `<div class="card accent"><div class="banner"><div><div class="title">No active bag</div><div class="small muted">Add a bag so brews link to it.</div></div>
-    <button class="btn sm" data-act="tab" data-tab="beans">Add bag</button></div></div>`;
-
-  if (pend.length) h += `<div class="card" style="border-color:#4a4426"><div class="banner"><div><span class="badge warn">Pending Taste</span>
-    <div class="small" style="margin-top:6px">${fmtDate(pend[0].ts)} brew${pend.length > 1 ? ` (+${pend.length - 1} more)` : ''} needs a rating</div></div>
-    <button class="btn sm" data-act="edit" data-id="${pend[0].id}">Rate now</button></div></div>`;
-
-  if (!S.brews.length && !S.beans.length) h += `<div class="card"><div class="muted">Fresh start. Load sample data to try the Insights chart and Clone flow.</div>
-    <button class="btn gap" data-act="seed">Load sample data</button></div>`;
-
-  h += `<button class="btn primary" data-act="clone" ${latest ? '' : 'disabled'} style="min-height:64px;font-size:1.05rem">⟲ Clone Yesterday's Brew
-    ${latest ? `<div class="small" style="font-weight:400;opacity:.8">${fmtDate(latest.ts)} · grind ${latest.grind} · ${latest.coffeeDose}g</div>` : ''}</button>`;
-  const ch = changedCount(d);
-  if (ch.length > 1) h += `<div class="gap"><span class="badge warn" title="${esc(ch.join(', '))}">⚠ ${ch.length} variables changed vs. last brew</span></div>`;
-  else if (ch.length === 1) h += `<div class="gap"><span class="badge">1 change: ${esc(ch[0])}</span></div>`;
-
-  h += `<div class="phases">${['1 · Prep', '2 · Timer', '3 · Finish', '4 · Add-ins'].map((l, i) => `<button class="${d.phase === i + 1 ? 'on' : ''}" data-act="phase" data-n="${i + 1}">${l}</button>`).join('')}</div>`;
-
-  if (d.phase === 1) {
-    h += inputsForm('draft', d) + `<div class="gap"><button class="btn primary" data-act="phase" data-n="2">Next: Timer →</button></div>`;
-  } else if (d.phase === 2) {
-    h += timerPanel(d);
-  } else if (d.phase === 3) {
-    h += finishForm('draft', d) + tasteForm('draft', d) + `
-      <div class="gap row"><button class="btn" data-act="save" data-rate="0">Save &amp; Rate Later</button>
-      <button class="btn primary" data-act="phase" data-n="4">Next: Add-ins →</button></div>
-      <button class="btn ghost danger gap" data-act="discard">Discard this brew</button>`;
-  } else {
-    h += addinsForm('draft', d) + `
-      <div class="gap row"><button class="btn ghost" data-act="phase" data-n="3">← Back</button>
-      <button class="btn primary" data-act="save" data-rate="1">Save Brew</button></div>
-      <button class="btn ghost danger gap" data-act="discard">Discard this brew</button>`;
+  if (!focus) {
+    h += bagCard(bean);
+    if (pend.length) h += `<div class="card" style="border-color:#4a4426"><div class="banner"><div><span class="badge warn">Pending Taste</span>
+      <div class="small" style="margin-top:6px">${fmtDate(pend[0].ts)} brew${pend.length > 1 ? ` (+${pend.length - 1} more)` : ''} needs a rating</div></div>
+      <button class="btn sm" data-act="edit" data-id="${pend[0].id}">Rate now</button></div></div>`;
+    if (!S.brews.length && !S.beans.length) h += `<div class="card"><div class="muted">Fresh start. Load sample data to try the Insights chart and Clone flow.</div>
+      <button class="btn gap" data-act="seed">Load sample data</button></div>`;
   }
-  return h;
+  if (d.phase === 1) {
+    h += `<button class="btn primary" data-act="clone" ${latest ? '' : 'disabled'} style="min-height:64px;font-size:1.05rem">⟲ Clone Yesterday's Brew
+      ${latest ? `<div class="small" style="font-weight:400;opacity:.8">${fmtDate(latest.ts)} · grind ${latest.grind} · ${latest.coffeeDose}g</div>` : ''}</button>`;
+    const ch = changedCount(d);
+    if (ch.length > 1) h += `<div class="gap"><span class="badge warn" title="${esc(ch.join(', '))}">⚠ ${ch.length} variables changed vs. last brew</span></div>`;
+  }
+
+  h += phaseStrip(d);
+
+  let bar;
+  if (d.phase === 1) {
+    h += inputsForm('draft', d);
+    bar = `<button class="btn primary" data-act="phase" data-n="2">Next: Timer →</button>`;
+  } else if (d.phase === 2) {
+    h += timerPanel(d, focus);
+    bar = timerButton(d);
+  } else if (d.phase === 3) {
+    h += finishForm('draft', d) + `<div class="card gap"><button type="button" class="fold" data-act="toggleTaste" aria-expanded="${ui.tasteOpen}"><span class="grow">Taste &amp; rating${d.rating != null ? ` · ${d.rating}/10` : ' (optional now)'}</span><span class="muted">${ui.tasteOpen ? '▾' : '▸'}</span></button>${ui.tasteOpen ? tasteForm('draft', d) : ''}</div>`;
+    bar = `<button class="btn" data-act="save" data-rate="0">Save &amp; Rate Later</button><button class="btn primary" data-act="phase" data-n="4">Next: Add-ins →</button>`;
+  } else {
+    h += addinsForm('draft', d);
+    bar = `<button class="btn ghost" data-act="phase" data-n="3">← Back</button><button class="btn primary" data-act="save" data-rate="1">Save Brew</button>`;
+  }
+  if (d.phase > 1 || d.cloned || d.timer.start) h += `<details class="more"><summary>More</summary><button class="btn sm ghost danger" data-act="discard">Discard this brew</button></details>`;
+  return h + `<div class="actionbar">${bar}</div>`;
 }
-function timerPanel(d) {
+function timerButton(d) {
   const t = d.timer;
-  let main = '0:00', lbl = 'Ready', btn;
-  if (!t.start) btn = `<button class="btn primary bigbtn" data-act="start">START</button>`;
-  else if (!t.firstDrop) { main = fmtDur((Date.now() - t.start) / 1000); lbl = 'Heat on · waiting for first drop'; btn = `<button class="btn primary bigbtn" data-act="drop">FIRST DROP</button>`; }
-  else if (!t.cut) { main = fmtDur((Date.now() - t.firstDrop) / 1000); lbl = `Brewing · first drop at ${fmtDur(d.tFirstDrop ?? (t.firstDrop - t.start) / 1000)}`; btn = `<button class="btn bigbtn" style="background:#6b3a36;border-color:#8a4a45" data-act="cut">CUT HEAT</button>`; }
-  else { main = fmtDur(d.tTotal); lbl = `Total brew time · first drop at ${fmtDur(d.tFirstDrop)}`; btn = `<button class="btn primary bigbtn" data-act="phase" data-n="3">NEXT: FINISH →</button>`; }
-  return `<div class="card timer"><div class="big" id="t-main">${main}</div><div class="lbl">${esc(lbl)}</div></div>${btn}
-    <div class="row gap"><button class="btn ghost sm grow" data-act="resetTimer">Reset timer</button><button class="btn ghost sm grow" data-act="phase" data-n="3">Skip · enter manually</button></div>`;
+  if (!t.start) return `<button class="btn primary bigbtn" data-act="start">START</button>`;
+  if (!t.firstDrop) return `<button class="btn primary bigbtn" data-act="drop">FIRST DROP</button>`;
+  if (!t.cut) return `<button class="btn bigbtn" style="background:#6b3a36;border-color:#8a4a45" data-act="cut">CUT HEAT</button>`;
+  return `<button class="btn primary bigbtn" data-act="phase" data-n="3">NEXT: FINISH →</button>`;
+}
+function timerPanel(d, focus) {
+  const t = d.timer;
+  let main = '0:00', lbl = 'Ready';
+  if (t.start && !t.firstDrop) { main = fmtDur((Date.now() - t.start) / 1000); lbl = 'Heat on · waiting for first drop'; }
+  else if (t.firstDrop && !t.cut) { main = fmtDur((Date.now() - t.firstDrop) / 1000); lbl = `Brewing · first drop at ${fmtDur(d.tFirstDrop ?? (t.firstDrop - t.start) / 1000)}`; }
+  else if (t.cut) { main = fmtDur(d.tTotal); lbl = `Total brew time · first drop at ${fmtDur(d.tFirstDrop)}`; }
+  return `<div class="card timer${focus ? ' focus' : ''}"><div class="big" id="t-main">${main}</div><div class="lbl">${esc(lbl)}</div></div>
+    <div class="row"><button class="btn ghost sm grow" data-act="resetTimer">Reset timer</button><button class="btn ghost sm grow" data-act="phase" data-n="3">Skip · enter manually</button></div>`;
 }
 
 /* ---------- History view ---------- */
@@ -504,6 +533,7 @@ const POT_ICON = `<svg viewBox="150 82 250 352" fill="currentColor" aria-hidden=
 function render() {
   const v = ui.tab === 'brew' ? viewBrew() : ui.tab === 'history' ? viewHistory() : ui.tab === 'insights' ? viewInsights() : viewBeans();
   $('#view').innerHTML = v;
+  $('#view').classList.toggle('has-action', !!$('#view .actionbar'));
   const tabs = [['brew', '☕', 'Brew'], ['history', '📖', 'History'], ['insights', '📈', 'Insights'], ['beans', POT_ICON, 'Gear']];
   $('#nav').innerHTML = tabs.map(([k, i, l]) => `<button class="${ui.tab === k ? 'on' : ''}" data-act="tab" data-tab="${k}"><span>${i}</span>${l}</button>`).join('');
   updateWake();
@@ -532,7 +562,7 @@ function saveBrew(rate) {
   [...INPUT_FIELDS, 'tFirstDrop', 'tTotal', 'endState', 'quench', 'yield', 'extraWater', 'cream', 'milk', 'syrup', 'notes'].forEach(f => b[f] = Array.isArray(d[f]) ? [...d[f]] : d[f]);
   if (rate) { b.rating = d.rating; b.drinkRating = d.drinkRating; b.extraction = d.extraction; b.body = d.body; b.issues = [...d.issues]; }
   else { b.rating = null; b.drinkRating = null; b.extraction = null; b.body = null; b.issues = []; }
-  S.brews.push(b); S.draft = newDraft(); lockOff(); save();
+  S.brews.push(b); S.draft = newDraft(); ui.tasteOpen = false; lockOff(); save();
   ui.tab = rate && b.rating ? 'history' : 'brew'; render(); window.scrollTo(0, 0);
   toast(rate && b.rating ? 'Brew saved' : 'Saved · pending taste');
 }
@@ -634,6 +664,7 @@ document.addEventListener('click', e => {
   switch (ds.act) {
     case 'tab': ui.tab = ds.tab; render(); window.scrollTo(0, 0); break;
     case 'toggleSec': setPref('collapsed', { ...(prefs.collapsed || {}), [ds.sec]: !(prefs.collapsed || {})[ds.sec] }); render(); break;
+    case 'toggleTaste': ui.tasteOpen = !ui.tasteOpen; render(); break;
     case 'toggleBackup': setPref('backupOpen', !prefs.backupOpen); render(); break;
     case 'toggleInfo': setPref('infoCollapsed', !prefs.infoCollapsed); render(); break;
     case 'clone': cloneYesterday(); break;
