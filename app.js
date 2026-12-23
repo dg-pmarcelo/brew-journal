@@ -68,6 +68,9 @@ function load() {
   return { beans: [], brews: [], pots: [], draft: newDraft() };
 }
 let S = load();
+const PREFS_KEY = 'brewjournal.prefs';
+const prefs = (() => { try { return JSON.parse(localStorage.getItem(PREFS_KEY)) || {}; } catch (e) { return {}; } })();
+const setPref = (k, v) => { prefs[k] = v; try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch (e) { /* ignore */ } };
 const ui = { tab: 'brew', modal: null, hints: new Set() };
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify({ version: 1, schema: SCHEMA, ...S })); } catch (e) { toast('Storage full or blocked'); } };
 
@@ -283,22 +286,20 @@ function changedCount(d) {
 function viewBrew() {
   const d = S.draft, bean = activeBean(), latest = sortedBrews()[0];
   const pend = sortedBrews().filter(isPending);
-  const rated = sortedBrews().find(b => !isPending(b));
-  const sg = rated ? suggest(rated) : null;
   let h = `<div class="row between"><div><h1 style="font-size:1.3rem">☕ Brew</h1><div class="small muted">${activePot() ? esc(activePot().name) + ' · ' + potSize(activePot()) : 'No moka pot set'} · ${EQUIP.grinder}</div></div><span id="wake" class="wake"></span></div><div class="gap"></div>`;
 
-  h += bean ? `<div class="card accent"><div class="banner"><div><div class="small muted">Active bag</div>
+  h += bean ? (prefs.infoCollapsed
+    ? `<div class="card accent"><button type="button" class="fold" data-act="toggleInfo" aria-expanded="false"><span class="grow"><b>${esc(bean.name)}</b><span class="muted small"> · ${activePot() ? esc(activePot().name) : 'no pot'}${bean.roastDate ? ` · ${daysOff(bean, Date.now())}d off roast` : ''}</span></span><span class="muted">▸</span></button></div>`
+    : `<div class="card accent"><button type="button" class="fold" data-act="toggleInfo" aria-expanded="true"><span class="grow small muted">Active bag</span><span class="muted">▾</span></button>
     <div class="title">${esc(bean.name)}</div><div class="small muted">${esc(bean.roaster)} · ${esc(bean.roastLevel)}${bean.roastDate ? ` · ${daysOff(bean, Date.now())}d off roast` : ''}</div>
-    <div class="small muted" style="margin-top:4px">${baselineLine(bean)}</div>${potLine()}</div>
-    <button class="btn sm ghost" data-act="tab" data-tab="beans">Change</button></div></div>`
+    <div class="small muted" style="margin-top:4px">${baselineLine(bean)}</div>${potLine()}
+    <button class="btn sm ghost gap" data-act="tab" data-tab="beans">Change bag or pot</button></div>`)
     : `<div class="card accent"><div class="banner"><div><div class="title">No active bag</div><div class="small muted">Add a bag so brews link to it.</div></div>
     <button class="btn sm" data-act="tab" data-tab="beans">Add bag</button></div></div>`;
 
   if (pend.length) h += `<div class="card" style="border-color:#4a4426"><div class="banner"><div><span class="badge warn">Pending Taste</span>
     <div class="small" style="margin-top:6px">${fmtDate(pend[0].ts)} brew${pend.length > 1 ? ` (+${pend.length - 1} more)` : ''} needs a rating</div></div>
     <button class="btn sm" data-act="edit" data-id="${pend[0].id}">Rate now</button></div></div>`;
-
-  h += `<div class="card"><div class="small muted">Next brew suggestion</div>${sg ? suggestHtml(sg) + `<div class="small muted">Based on ${fmtDate(rated.ts)} · ${rated.rating}/10</div>` : `<div class="muted" style="margin-top:6px">Rate a brew to get a suggestion.</div>`}</div>`;
 
   if (!S.brews.length && !S.beans.length) h += `<div class="card"><div class="muted">Fresh start. Load sample data to try the Insights chart and Clone flow.</div>
     <button class="btn gap" data-act="seed">Load sample data</button></div>`;
@@ -400,21 +401,25 @@ function viewInsights() {
   const byGrind = {};
   rated.forEach(b => { if (b.grind != null) (byGrind[b.grind] = byGrind[b.grind] || []).push(b.rating); });
   const best = Object.entries(byGrind).map(([g, r]) => [g, avg(r), r.length]).sort((a, b) => b[1] - a[1])[0];
-  let h = `<h2>Insights</h2><div class="tiles">
+  const top = rated[0];
+  let h = `<h2>Insights</h2>
+    <div class="card accent"><h3 style="margin-top:0">Next brew suggestion</h3>${top ? suggestHtml(suggest(top)) + `<div class="small muted">Based on ${fmtDate(top.ts)} · ${top.rating}/10</div>` : '<div class="muted">Rate a brew to get a suggestion.</div>'}</div>
+    <div class="tiles">
     <div class="tile"><b>${all.length}</b><span>brews</span></div>
     <div class="tile"><b>${rated.length ? avg(rated.map(b => b.rating)).toFixed(1) : '–'}</b><span>avg rating /10</span></div>
     <div class="tile"><b>${best ? best[0] : '–'}</b><span>best grind${best ? ` (${best[1].toFixed(1)}/10)` : ''}</span></div></div>
     <div class="card"><h3 style="margin-top:0">Grind vs. brew time ${info('scatter')}</h3>${hintOf('scatter')}${scatter(all)}</div>
     <div class="card"><h3 style="margin-top:0">Yield ratio trend ${info('ratio')}</h3>${hintOf('ratio')}${lineChart(all)}</div>
-    <div class="card"><h3 style="margin-top:0">Suggestions</h3>`;
-  const recent = rated.slice(0, 3);
-  if (!recent.length) h += '<div class="muted">Rate a few brews to get suggestions.</div>';
-  const seen = new Set();
-  recent.forEach(b => {
-    const sg = suggest(b), k = sg.title + sg.steps.join(); if (seen.has(k)) return; seen.add(k);
-    h += suggestHtml(sg, fmtDate(b.ts));
+    `;
+  const keyOf = sg => sg.title + sg.steps.join();
+  const seen = new Set(top ? [keyOf(suggest(top))] : []);
+  let earlier = '';
+  rated.slice(1, 4).forEach(b => {
+    const sg = suggest(b); if (seen.has(keyOf(sg))) return; seen.add(keyOf(sg));
+    earlier += suggestHtml(sg, fmtDate(b.ts));
   });
-  h += `</div><div class="card"><h3 style="margin-top:0">Backup &amp; data</h3>
+  if (earlier) h += `<div class="card"><h3 style="margin-top:0">Earlier suggestions</h3>${earlier}</div>`;
+  h += `<div class="card"><h3 style="margin-top:0">Backup &amp; data</h3>
     <div class="row wrap"><button class="btn sm grow" data-act="expJSON">Export JSON</button><button class="btn sm grow" data-act="expCSV">Export CSV</button>
     <button class="btn sm grow" data-act="impJSON">Import JSON</button></div>
     <div class="row wrap gap">${S.brews.some(b => b.seed) ? '<button class="btn sm ghost grow danger" data-act="unseed">Remove sample data</button>' : '<button class="btn sm ghost grow" data-act="seed">Load sample data</button>'}</div>
@@ -619,6 +624,7 @@ document.addEventListener('click', e => {
   if (ds.clearex) { target(sc).extraction = null; persistScope(sc); return refresh(sc); }
   switch (ds.act) {
     case 'tab': ui.tab = ds.tab; render(); window.scrollTo(0, 0); break;
+    case 'toggleInfo': setPref('infoCollapsed', !prefs.infoCollapsed); render(); break;
     case 'clone': cloneYesterday(); break;
     case 'phase': S.draft.phase = +ds.n; save(); render(); window.scrollTo(0, 0); break;
     case 'start': startBrew(); break;
