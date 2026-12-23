@@ -342,10 +342,18 @@ function timerPanel(d) {
 
 /* ---------- History view ---------- */
 const addinsText = b => [['extraWater', 'water'], ['cream', 'cream'], ['milk', 'milk'], ['syrup', 'syrup']].filter(([k]) => b[k]).map(([k, n]) => `${b[k]}g ${n}`).join(', ');
+function backupCard() {
+  const open = !!prefs.backupOpen;
+  return `<div class="card"><button type="button" class="fold" data-act="toggleBackup" aria-expanded="${open}"><span class="grow">Backup &amp; data</span><span class="muted">${open ? '▾' : '▸'}</span></button>${open ? `
+    <div class="row wrap gap"><button class="btn sm grow" data-act="expJSON">Export JSON</button><button class="btn sm grow" data-act="expCSV">Export CSV</button>
+    <button class="btn sm grow" data-act="impJSON">Import JSON</button></div>
+    <div class="row wrap gap">${S.brews.some(b => b.seed) ? '<button class="btn sm ghost grow danger" data-act="unseed">Remove sample data</button>' : '<button class="btn sm ghost grow" data-act="seed">Load sample data</button>'}</div>
+    <div class="small muted gap">Everything is stored in this browser only. Export regularly.</div>` : ''}</div>`;
+}
 function viewHistory() {
   const list = sortedBrews(), asc = [...S.brews].sort((a, b) => a.ts - b.ts);
-  if (!list.length) return `<h2>History</h2><div class="empty">No brews yet.</div>`;
-  return `<h2>History</h2>` + list.map(b => {
+  if (!list.length) return `<h2>History</h2>${backupCard()}<div class="empty">No brews yet.</div>`;
+  return `<h2>History</h2>${backupCard()}` + list.map(b => {
     const bean = beanById(b.beanId), i = asc.findIndex(x => x.id === b.id), prev = i > 0 ? asc[i - 1] : null;
     const d = prev ? diffs(prev, b) : null;
     const dOff = daysOff(bean, b.ts);
@@ -419,11 +427,6 @@ function viewInsights() {
     earlier += suggestHtml(sg, fmtDate(b.ts));
   });
   if (earlier) h += `<div class="card"><h3 style="margin-top:0">Earlier suggestions</h3>${earlier}</div>`;
-  h += `<div class="card"><h3 style="margin-top:0">Backup &amp; data</h3>
-    <div class="row wrap"><button class="btn sm grow" data-act="expJSON">Export JSON</button><button class="btn sm grow" data-act="expCSV">Export CSV</button>
-    <button class="btn sm grow" data-act="impJSON">Import JSON</button></div>
-    <div class="row wrap gap">${S.brews.some(b => b.seed) ? '<button class="btn sm ghost grow danger" data-act="unseed">Remove sample data</button>' : '<button class="btn sm ghost grow" data-act="seed">Load sample data</button>'}</div>
-    <div class="small muted gap">Everything is stored in this browser only. Export regularly.</div></div>`;
   return h;
 }
 
@@ -624,6 +627,7 @@ document.addEventListener('click', e => {
   if (ds.clearex) { target(sc).extraction = null; persistScope(sc); return refresh(sc); }
   switch (ds.act) {
     case 'tab': ui.tab = ds.tab; render(); window.scrollTo(0, 0); break;
+    case 'toggleBackup': setPref('backupOpen', !prefs.backupOpen); render(); break;
     case 'toggleInfo': setPref('infoCollapsed', !prefs.infoCollapsed); render(); break;
     case 'clone': cloneYesterday(); break;
     case 'phase': S.draft.phase = +ds.n; save(); render(); window.scrollTo(0, 0); break;
