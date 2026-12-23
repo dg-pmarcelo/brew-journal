@@ -3,7 +3,7 @@
 
 /* ---------- constants ---------- */
 const KEY = 'brewjournal.v1';
-const EQUIP = { brewer: '6-cup Diego Moka pot', grinder: 'Baratza Encore' };
+const EQUIP = { grinder: 'Baratza Encore' };
 const OPT = {
   temp: ['Cold', 'Warm', 'Hot', 'Boiling'],
   level: ['Just below valve', 'At valve', 'Well below valve'],
@@ -12,9 +12,11 @@ const OPT = {
   heatMod: ['Constant Low', 'Med -> Drop Low', 'On/Off Surfing'],
   end: ['Blonde transition', 'First gurgle', 'Sputtered'],
   body: ['Watery', 'Syrupy', 'Heavy/Muddy'],
-  issues: ['Channeling', 'Burnt/Metallic', 'Sputtered Early', 'Weak/Hollow', 'Astringent'],
+  issues: ['Channeling', 'Burnt/Metallic', 'Sputtered Early', 'Weak/Hollow', 'Astringent', 'Stalled / No flow'],
   roast: ['Light', 'Medium', 'Medium-Dark', 'Dark'],
   process: ['Washed', 'Natural', 'Honey', 'Other'],
+  cups: Object.keys(BREW_RULES.pot_sizes_ml),
+  material: Object.keys(BREW_RULES.pot_materials),
 };
 const INPUT_FIELDS = ['waterTemp', 'waterLevel', 'coffeeDose', 'grind', 'puckPrep', 'heatInitial', 'heatMod'];
 const RATING_COLORS = { 1: '#c0605a', 2: '#c98a5a', 3: '#c9b45a', 4: '#8fb85f', 5: '#5fb87a' };
@@ -48,9 +50,9 @@ function newDraft() {
 function load() {
   try {
     const s = JSON.parse(localStorage.getItem(KEY));
-    if (s && Array.isArray(s.beans) && Array.isArray(s.brews)) return { beans: s.beans, brews: s.brews, draft: { ...newDraft(), ...(s.draft || {}) } };
+    if (s && Array.isArray(s.beans) && Array.isArray(s.brews)) return { beans: s.beans, brews: s.brews, pots: Array.isArray(s.pots) ? s.pots : [], draft: { ...newDraft(), ...(s.draft || {}) } };
   } catch (e) { /* fall through */ }
-  return { beans: [], brews: [], draft: newDraft() };
+  return { beans: [], brews: [], pots: [], draft: newDraft() };
 }
 let S = load();
 const ui = { tab: 'brew', modal: null, hints: new Set() };
@@ -59,6 +61,9 @@ const save = () => { try { localStorage.setItem(KEY, JSON.stringify({ version: 1
 const sortedBrews = () => [...S.brews].sort((a, b) => b.ts - a.ts);
 const beanById = id => S.beans.find(b => b.id === id);
 const activeBean = () => S.beans.find(b => b.active) || null;
+const potById = id => S.pots.find(p => p.id === id);
+const activePot = () => S.pots.find(p => p.active) || null;
+const potSize = p => `${p.cups}-cup (~${BREW_RULES.pot_sizes_ml[p.cups] ?? '?'} ml)`;
 const isPending = b => b.rating == null;
 const daysOff = (bean, ts) => bean && bean.roastDate ? Math.max(0, Math.floor((ts - parseDay(bean.roastDate).getTime()) / 86400000)) : null;
 const ratio = b => (b.yield && b.coffeeDose) ? b.yield / b.coffeeDose : null;
@@ -83,30 +88,59 @@ function diffs(prev, cur, skipUnset) {
   return out;
 }
 
-/* ---------- diagnostics & rules ---------- */
-function typicalTotal() {
-  const m = median(S.brews.filter(b => b.tTotal > 0).map(b => b.tTotal));
-  return S.brews.filter(b => b.tTotal > 0).length >= 3 ? m : 70;
+/* ---------- diagnostics & rules (data in rules.js) ---------- */
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+const ROAST_KEY = { Light: 'light', Medium: 'medium', 'Medium-Dark': 'dark', Dark: 'dark' };
+const HEAT_LABEL = { very_low: 'very low', low_medium: 'low to medium', low_pull_early: 'low, pull early' };
+
+// Maps what you logged to the tags the rules use.
+function tagsOf(b) {
+  const t = new Set(), iss = b.issues || [];
+  if (b.extraction >= 4 || iss.includes('Burnt/Metallic') || iss.includes('Astringent')) t.add('bitter');
+  if ((b.extraction != null && b.extraction <= 2) || iss.includes('Weak/Hollow') || b.body === 'Watery') t.add('sour');
+  if (iss.includes('Channeling')) { t.add('sour'); t.add('bitter'); }
+  if (iss.includes('Stalled / No flow')) { t.add('no_flow'); t.add('stalled'); }
+  if (iss.includes('Sputtered Early') || b.endState === 'Sputtered') t.add('sputtered_early');
+  // Low yield: yield/dose at least 15% below your median (needs 3+ brews with a yield).
+  const ratios = S.brews.map(ratio).filter(Boolean);
+  if (ratio(b) && ratios.length >= 3 && ratio(b) < median(ratios) * 0.85) t.add('low_yield');
+  return t;
 }
-function rules(b) {
-  const tags = b.issues || [], out = [], g = b.grind;
-  const med = typicalTotal();
-  const bitter = b.extraction >= 4 || tags.includes('Burnt/Metallic') || tags.includes('Astringent');
-  const sour = (b.extraction != null && b.extraction <= 2) || tags.includes('Weak/Hollow') || b.body === 'Watery';
-  const sput = tags.includes('Sputtered Early') || b.endState === 'Sputtered' || b.leftoverG >= 15;
-  const long = b.tTotal > med * 1.15, short = b.tTotal > 0 && b.tTotal < med * 0.85;
-  if (sput) out.push({ key: 'sput', title: 'Sputtered early / leftover water', text: 'Check the gasket and funnel seal, avoid tamping, and watch for heat spikes.' });
-  if (bitter && !sour) {
-    if (long) out.push({ key: 'bl', title: 'Bitter + long brew', text: `Coarsen grind +1 click${g != null ? ` (${g} → ${g + 1})` : ''} or pull off heat 5–10s earlier.` });
-    else if (short) out.push({ key: 'bs', title: 'Bitter + fast brew', text: 'Heat is likely too high. Start with slightly cooler water, or drop to the lowest setting at first drop.' });
-    else out.push({ key: 'b', title: 'Bitter', text: `Coarsen grind +1 click${g != null ? ` (${g} → ${g + 1})` : ''} or cut heat 5s earlier.` });
+function matches(c, t) {
+  return (c.tags_all || []).every(x => t.has(x)) && (!c.tags_any || c.tags_any.some(x => t.has(x))) && !(c.tags_none || []).some(x => t.has(x));
+}
+function describe(action, b) {
+  if (action.delta == null) return action.change;
+  const [lo, hi] = BREW_RULES.equipment.typical_grind_range, n = Math.abs(action.delta), unit = n === 1 ? 'click' : 'clicks';
+  if (b.grind == null) return `Grind ${n} ${unit} ${action.direction}`;
+  const next = clamp(b.grind + action.delta, lo, hi);
+  if (next === b.grind) return `Grind is already at ${b.grind}, the edge of your usual ${lo}–${hi} range. Change something else first.`;
+  return `Grind ${b.grind} → ${next} (${Math.abs(next - b.grind)} ${Math.abs(next - b.grind) === 1 ? 'click' : 'clicks'} ${action.direction})`;
+}
+function suggest(b) {
+  const t = tagsOf(b), pot = potById(b.potId);
+  const hit = [...BREW_RULES.diagnostic_rules].sort((x, y) => x.priority - y.priority).find(r => matches(r.conditions, t));
+  if (hit) {
+    const tip = pot && BREW_RULES.pot_materials[pot.material]?.rule_tips?.[hit.id];
+    return { title: hit.diagnosis, steps: [describe(hit.primary_action, b), describe(hit.secondary_action, b)], potTip: tip ? `${pot.name}: ${tip}` : null };
   }
-  if (sour && !bitter) out.push({ key: 's', title: 'Sour / weak / watery', text: `Finer grind −1 click${g != null ? ` (${g} → ${g - 1})` : ''} or start with boiling water.` });
-  if (!out.length) {
-    if (b.rating >= 4) out.push({ key: 'ok', good: true, title: 'Dialed in', text: 'Repeat the same recipe. Change one variable at a time if you experiment.' });
-    else out.push({ key: 'none', title: 'No clear issue', text: 'Change one variable only (grind ±1 click) and compare.' });
-  }
-  return out;
+  if (b.rating >= 4) return { good: true, title: 'Dialed in', steps: ['Repeat the same recipe. Change one variable at a time if you experiment.'] };
+  return { title: 'No clear issue', steps: ['Change one variable only (grind ±1 click) and compare.'] };
+}
+function suggestHtml(s, when) {
+  return `<div class="sugg${s.good ? ' good' : ''}"><div class="title">${esc(s.title)}${when ? ` <span class="small muted">· ${when}</span>` : ''}</div>
+    <div><b>Try this next brew:</b> ${esc(s.steps[0])}</div>${s.steps[1] ? `<div class="small muted" style="margin-top:4px">Also: ${esc(s.steps[1])}</div>` : ''}${s.potTip ? `<div class="small" style="margin-top:4px;color:var(--accent)">${esc(s.potTip)}</div>` : ''}</div>`;
+}
+function potLine() {
+  const p = activePot();
+  if (!p) return `<div class="small muted" style="margin-top:4px"><button type="button" class="btn sm ghost" style="min-height:32px;padding:0 10px;color:var(--accent)" data-act="tab" data-tab="beans">Add your moka pot</button> for pot-specific tips.</div>`;
+  const note = BREW_RULES.pot_materials[p.material]?.note;
+  return `<div class="small muted" style="margin-top:4px">${esc(p.name)} · ${esc(p.material)} · ${potSize(p)}${note ? '. ' + esc(note) : ''}</div>`;
+}
+function baselineLine(bean) {
+  const r = bean && BREW_RULES.roast_baselines[ROAST_KEY[bean.roastLevel]];
+  if (!r) return '';
+  return `Baseline for ${esc(bean.roastLevel)}: ${r.water_temp_c[0]}–${r.water_temp_c[1]}°C water · grind ${r.grind_bias[0]}–${r.grind_bias[1]} · heat ${HEAT_LABEL[r.heat]}`;
 }
 
 /* ---------- wake lock & timer ---------- */
@@ -161,7 +195,7 @@ const HINTS = {
   quench: 'Whether you cooled the base with cold water to stop extraction right away.',
   extraction: 'How it tastes. 1 = sour or thin (under-extracted), 3 = balanced, 5 = bitter or harsh (over-extracted).',
   body: 'Mouthfeel. Watery: thin. Syrupy: smooth and full. Heavy/Muddy: thick and gritty.',
-  issues: 'Tap anything that stood out. These feed the suggestion rules.',
+  issues: 'Tap anything that stood out. These feed the suggestion rules. Stalled / No flow means little or nothing came through.',
   scatter: 'Each dot is a brew. X is grind, Y is total brew time. Green dots rated well and red dots rated poorly. Look for where green clusters.',
   ratio: 'Yield ÷ coffee dose over time. A steady line means a repeatable brew.',
 };
@@ -170,7 +204,7 @@ const hintOf = k => ui.hints.has(k) ? `<div class="hint">${esc(HINTS[k])}</div>`
 
 /* ---------- form components ---------- */
 const pills = (scope, field, opts, cur, o = {}) => `<div class="pills">${opts.map(v => {
-  const on = o.multi ? (cur || []).includes(v) : cur === v;
+  const on = o.multi ? (cur || []).includes(v) : String(cur) === String(v);
   return `<button type="button" class="pill${on ? ' on' : ''}" data-scope="${scope}" data-${o.multi ? 'multi' : 'pill'}="${field}" data-val="${esc(v)}"${o.req ? ' data-req="1"' : ''}>${esc(v)}</button>`;
 }).join('')}</div>`;
 const stepper = (scope, field, val, step, label, min, max, key) => `<div class="stepper">
@@ -223,11 +257,12 @@ function viewBrew() {
   const d = S.draft, bean = activeBean(), latest = sortedBrews()[0];
   const pend = sortedBrews().filter(isPending);
   const rated = sortedBrews().find(b => !isPending(b));
-  const sg = rated ? rules(rated)[0] : null;
-  let h = `<div class="row between"><div><h1 style="font-size:1.3rem">☕ Brew</h1><div class="small muted">${EQUIP.brewer} · ${EQUIP.grinder}</div></div><span id="wake" class="wake"></span></div><div class="gap"></div>`;
+  const sg = rated ? suggest(rated) : null;
+  let h = `<div class="row between"><div><h1 style="font-size:1.3rem">☕ Brew</h1><div class="small muted">${activePot() ? esc(activePot().name) + ' · ' + potSize(activePot()) : 'No moka pot set'} · ${EQUIP.grinder}</div></div><span id="wake" class="wake"></span></div><div class="gap"></div>`;
 
   h += bean ? `<div class="card accent"><div class="banner"><div><div class="small muted">Active bag</div>
-    <div class="title">${esc(bean.name)}</div><div class="small muted">${esc(bean.roaster)} · ${esc(bean.roastLevel)}${bean.roastDate ? ` · ${daysOff(bean, Date.now())}d off roast` : ''}</div></div>
+    <div class="title">${esc(bean.name)}</div><div class="small muted">${esc(bean.roaster)} · ${esc(bean.roastLevel)}${bean.roastDate ? ` · ${daysOff(bean, Date.now())}d off roast` : ''}</div>
+    <div class="small muted" style="margin-top:4px">${baselineLine(bean)}</div>${potLine()}</div>
     <button class="btn sm ghost" data-act="tab" data-tab="beans">Change</button></div></div>`
     : `<div class="card accent"><div class="banner"><div><div class="title">No active bag</div><div class="small muted">Add a bag so brews link to it.</div></div>
     <button class="btn sm" data-act="tab" data-tab="beans">Add bag</button></div></div>`;
@@ -236,8 +271,7 @@ function viewBrew() {
     <div class="small" style="margin-top:6px">${fmtDate(pend[0].ts)} brew${pend.length > 1 ? ` (+${pend.length - 1} more)` : ''} needs a rating</div></div>
     <button class="btn sm" data-act="edit" data-id="${pend[0].id}">Rate now</button></div></div>`;
 
-  h += `<div class="card"><div class="small muted">Next brew suggestion</div>${sg ? `<div class="sugg${sg.good ? ' good' : ''}"><div class="title">${esc(sg.title)}</div><div>${esc(sg.text)}</div></div>
-    <div class="small muted">Based on ${fmtDate(rated.ts)} · ${'★'.repeat(rated.rating)}</div>` : `<div class="muted" style="margin-top:6px">Rate a brew to get a suggestion.</div>`}</div>`;
+  h += `<div class="card"><div class="small muted">Next brew suggestion</div>${sg ? suggestHtml(sg) + `<div class="small muted">Based on ${fmtDate(rated.ts)} · ${'★'.repeat(rated.rating)}</div>` : `<div class="muted" style="margin-top:6px">Rate a brew to get a suggestion.</div>`}</div>`;
 
   if (!S.brews.length && !S.beans.length) h += `<div class="card"><div class="muted">Fresh start. Load sample data to try the Insights chart and Clone flow.</div>
     <button class="btn gap" data-act="seed">Load sample data</button></div>`;
@@ -283,7 +317,7 @@ function viewHistory() {
     const dOff = daysOff(bean, b.ts);
     return `<div class="card hist"><div class="top"><div class="title">${fmtDate(b.ts)} <span class="muted small">${fmtTime(b.ts)}</span></div>
       <div class="rate">${isPending(b) ? '<span class="badge warn">Pending Taste</span>' : '★'.repeat(b.rating) + '<span class="muted">' + '★'.repeat(5 - b.rating) + '</span>'}</div></div>
-      <div class="small muted">${bean ? esc(bean.name) + (dOff != null ? ` · ${dOff}d off roast` : '') : 'No bag'}</div>
+      <div class="small muted">${bean ? esc(bean.name) + (dOff != null ? ` · ${dOff}d off roast` : '') : 'No bag'}${potById(b.potId) ? ' · ' + esc(potById(b.potId).name) : ''}</div>
       <div class="stat"><span>Grind <b>${b.grind ?? '–'}</b></span><span>Dose <b>${b.coffeeDose ?? '–'}g</b></span><span>Time <b>${fmtDur(b.tTotal)}</b></span>${ratio(b) ? `<span>Ratio <b>1:${ratio(b).toFixed(1)}</b></span>` : ''}</div>
       <div class="delta">${d == null ? 'First brew' : d.length ? 'Δ vs previous: <i>' + d.map(esc).join(' · ') + '</i>' : 'Same as previous'}</div>
       <div class="row gap"><button class="btn sm" data-act="edit" data-id="${b.id}">${isPending(b) ? 'Rate' : 'Edit'}</button>
@@ -342,10 +376,10 @@ function viewInsights() {
   const recent = rated.slice(0, 3);
   if (!recent.length) h += '<div class="muted">Rate a few brews to get suggestions.</div>';
   const seen = new Set();
-  recent.forEach(b => rules(b).forEach(r => {
-    const k = r.key + r.text; if (seen.has(k)) return; seen.add(k);
-    h += `<div class="sugg${r.good ? ' good' : ''}"><div class="title">${esc(r.title)} <span class="small muted">· ${fmtDate(b.ts)}</span></div><div>${esc(r.text)}</div></div>`;
-  }));
+  recent.forEach(b => {
+    const sg = suggest(b), k = sg.title + sg.steps.join(); if (seen.has(k)) return; seen.add(k);
+    h += suggestHtml(sg, fmtDate(b.ts));
+  });
   h += `</div><div class="card"><h3 style="margin-top:0">Backup &amp; data</h3>
     <div class="row wrap"><button class="btn sm grow" data-act="expJSON">Export JSON</button><button class="btn sm grow" data-act="expCSV">Export CSV</button>
     <button class="btn sm grow" data-act="impJSON">Import JSON</button></div>
@@ -356,6 +390,24 @@ function viewInsights() {
 
 /* ---------- Beans view ---------- */
 function viewBeans() {
+  return viewBags() + viewPots();
+}
+function viewPots() {
+  let h = `<div class="row between" style="margin-top:22px"><h2>Moka pots</h2><button class="btn sm primary" data-act="potNew">+ Add pot</button></div>`;
+  if (!S.pots.length) return h + '<div class="empty">No pots yet. Add the one you brew with.</div>';
+  return h + S.pots.map(p => {
+    const bs = S.brews.filter(x => x.potId === p.id), a = avg(bs.filter(x => x.rating != null).map(x => x.rating));
+    const note = BREW_RULES.pot_materials[p.material]?.note;
+    return `<div class="card${p.active ? ' accent' : ''}"><div class="banner"><div><div class="title">${esc(p.name)}</div>
+      <div class="small muted">${esc(p.brand || '')}</div></div>${p.active ? '<span class="badge accent">Active</span>' : ''}</div>
+      <div class="chips"><span class="badge">${potSize(p)}</span><span class="badge">${esc(p.material)}</span></div>
+      ${note ? `<div class="small muted" style="margin-top:8px">${esc(note)}</div>` : ''}
+      <div class="stat"><span>Avg rating <b>${a != null ? a.toFixed(1) + '★' : '–'}</b></span><span>Brews <b>${bs.length}</b></span></div>
+      <div class="row gap">${p.active ? '' : `<button class="btn sm" data-act="potActive" data-id="${p.id}">Set active</button>`}
+      <button class="btn sm ghost" data-act="potEdit" data-id="${p.id}">Edit</button><button class="btn sm danger" data-act="potDel" data-id="${p.id}">Delete</button></div></div>`;
+  }).join('');
+}
+function viewBags() {
   let h = `<div class="row between"><h2>Beans</h2><button class="btn sm primary" data-act="beanNew">+ Add bag</button></div>`;
   if (!S.beans.length) return h + '<div class="empty">No bags yet. Add one to link your brews.</div>';
   return h + S.beans.map(b => {
@@ -380,7 +432,14 @@ function renderModal() {
     h = `<h2>${md.isNew ? 'Add' : 'Edit'} brew</h2>
       <label class="f">When</label><input type="datetime-local" data-scope="modal" data-in="ts" data-type="dt" value="${toLocalInput(o.ts)}">
       <label class="f">Bean bag</label><select data-scope="modal" data-in="beanId" data-type="text"><option value="">— none —</option>${S.beans.map(b => `<option value="${b.id}"${b.id === o.beanId ? ' selected' : ''}>${esc(b.name)}</option>`).join('')}</select>
+      <label class="f">Moka pot</label><select data-scope="modal" data-in="potId" data-type="text"><option value="">— none —</option>${S.pots.map(p => `<option value="${p.id}"${p.id === o.potId ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select>
       ${inputsForm('modal', o)}<h3>Process</h3>${finishForm('modal', o)}<h3 style="margin-top:22px">Taste</h3>${tasteForm('modal', o)}`;
+  } else if (md.type === 'pot') {
+    h = `<h2>${md.isNew ? 'Add' : 'Edit'} moka pot</h2>${field('modal', 'name', o.name, 'Name (e.g. Diego 6-cup)', 'text')}${field('modal', 'brand', o.brand, 'Brand (optional)', 'text')}
+      <h3>Size (cups)</h3>${pills('modal', 'cups', OPT.cups, o.cups, { req: true })}
+      <div class="small muted" style="margin-top:6px">Water capacity: about ${BREW_RULES.pot_sizes_ml[o.cups] ?? '?'} ml (varies by model)</div>
+      <h3>Material</h3>${pills('modal', 'material', OPT.material, o.material, { req: true })}
+      <div class="tglrow gap"><span>Active pot</span><button type="button" class="pill${o.active ? ' on' : ''}" data-scope="modal" data-bool="active">${o.active ? 'Yes' : 'No'}</button></div>`;
   } else {
     h = `<h2>${md.isNew ? 'Add' : 'Edit'} bag</h2>${field('modal', 'roaster', o.roaster, 'Roaster', 'text')}${field('modal', 'name', o.name, 'Bean name', 'text')}
       <h3>Roast level</h3>${pills('modal', 'roastLevel', OPT.roast, o.roastLevel, { req: true })}
@@ -421,7 +480,7 @@ function cutHeat() {
 }
 function saveBrew(rate) {
   const d = S.draft;
-  const b = { id: uid(), ts: d.timer.start || Date.now(), beanId: activeBean()?.id || null };
+  const b = { id: uid(), ts: d.timer.start || Date.now(), beanId: activeBean()?.id || null, potId: activePot()?.id || null };
   [...INPUT_FIELDS, 'tFirstDrop', 'tTotal', 'endState', 'quench', 'yield', 'leftoverG', 'notes'].forEach(f => b[f] = Array.isArray(d[f]) ? [...d[f]] : d[f]);
   if (rate) { b.rating = d.rating; b.extraction = d.extraction; b.body = d.body; b.issues = [...d.issues]; }
   else { b.rating = null; b.extraction = null; b.body = null; b.issues = []; }
@@ -433,13 +492,18 @@ function cleanBrew(o) {
   o.coffeeDose = num(o.coffeeDose); o.grind = num(o.grind);
   ['tFirstDrop', 'tTotal', 'yield', 'leftoverG'].forEach(f => o[f] = num(o[f]));
   if (!o.waterLevel) o.waterLevel = null; if (!o.ts || isNaN(o.ts)) o.ts = Date.now();
-  o.beanId = o.beanId || null; return o;
+  o.beanId = o.beanId || null; o.potId = o.potId || null; return o;
 }
 function saveModal() {
   const md = ui.modal, o = md.obj;
   if (md.type === 'brew') {
     cleanBrew(o);
     if (md.isNew) S.brews.push(o); else S.brews[S.brews.findIndex(b => b.id === o.id)] = o;
+  } else if (md.type === 'pot') {
+    if (!o.name.trim()) { toast('Enter a pot name'); return; }
+    o.cups = +o.cups;
+    if (o.active) S.pots.forEach(p => p.active = false);
+    if (md.isNew) S.pots.push(o); else S.pots[S.pots.findIndex(p => p.id === o.id)] = o;
   } else {
     if (!o.name.trim()) { toast('Enter a bean name'); return; }
     if (o.active) S.beans.forEach(b => b.active = false);
@@ -455,6 +519,7 @@ function seed() {
     const rd = new Date(); rd.setDate(rd.getDate() - 14);
     S.beans.push({ id: bid, roaster: 'Sample Roasters', name: 'Brazil Cerrado', roastLevel: 'Medium-Dark', roastDate: dayStr(rd), process: 'Natural', active: !activeBean(), seed: true });
   }
+  if (!potById('seed-pot')) S.pots.push({ id: 'seed-pot', name: 'Diego 6-cup', brand: 'Diego', cups: 6, material: 'Stainless steel', active: !activePot(), seed: true });
   const base = { waterLevel: 'Just below valve', coffeeDose: 24, quench: true };
   const rows = [
     // day offset, grind, temp, heatInit, heatMod, puck, first, total, end, yield, leftover, rating, ext, body, issues, notes
@@ -467,36 +532,37 @@ function seed() {
   ];
   rows.forEach(r => {
     const d = new Date(); d.setDate(d.getDate() + r[0]); d.setHours(7, 10 + Math.abs(r[0]) * 3, 0, 0);
-    S.brews.push({ ...base, id: uid(), seed: true, ts: d.getTime(), beanId: bid, grind: r[1], waterTemp: r[2], heatInitial: r[3], heatMod: r[4], puckPrep: r[5],
+    S.brews.push({ ...base, id: uid(), seed: true, ts: d.getTime(), beanId: bid, potId: 'seed-pot', grind: r[1], waterTemp: r[2], heatInitial: r[3], heatMod: r[4], puckPrep: r[5],
       tFirstDrop: r[6], tTotal: r[7], endState: r[8], yield: r[9], leftoverG: r[10], rating: r[11], extraction: r[12], body: r[13], issues: r[14], notes: r[15] });
   });
   save(); render(); toast('Sample data loaded');
 }
 function unseed() {
-  S.brews = S.brews.filter(b => !b.seed); S.beans = S.beans.filter(b => !b.seed); save(); render(); toast('Sample data removed');
+  S.brews = S.brews.filter(b => !b.seed); S.beans = S.beans.filter(b => !b.seed); S.pots = S.pots.filter(p => !p.seed); save(); render(); toast('Sample data removed');
 }
 
 /* ---------- export / import ---------- */
 function exportCSV() {
-  const cols = ['id', 'date', 'bean_roaster', 'bean_name', 'roast_level', 'roast_date', 'days_off_roast', 'water_temp', 'water_level', 'coffee_dose_g', 'grind', 'puck_prep',
+  const cols = ['id', 'date', 'pot', 'pot_cups', 'pot_material', 'bean_roaster', 'bean_name', 'roast_level', 'roast_date', 'days_off_roast', 'water_temp', 'water_level', 'coffee_dose_g', 'grind', 'puck_prep',
     'heat_initial', 'heat_modulation', 'time_to_first_drop_s', 'total_brew_time_s', 'end_state', 'quench', 'yield', 'yield_ratio', 'leftover_water_g', 'rating', 'extraction', 'body', 'issues', 'notes'];
   const q = v => { v = v == null ? '' : String(v); return /[",\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
   const rows = [...S.brews].sort((a, b) => a.ts - b.ts).map(b => {
     const bn = beanById(b.beanId);
-    return [b.id, new Date(b.ts).toISOString(), bn?.roaster, bn?.name, bn?.roastLevel, bn?.roastDate, daysOff(bn, b.ts), b.waterTemp, b.waterLevel, b.coffeeDose, b.grind, (b.puckPrep || []).join('; '),
+    const pt = potById(b.potId);
+    return [b.id, new Date(b.ts).toISOString(), pt?.name, pt?.cups, pt?.material, bn?.roaster, bn?.name, bn?.roastLevel, bn?.roastDate, daysOff(bn, b.ts), b.waterTemp, b.waterLevel, b.coffeeDose, b.grind, (b.puckPrep || []).join('; '),
       b.heatInitial, b.heatMod, b.tFirstDrop, b.tTotal, b.endState, b.quench ? 'yes' : 'no', b.yield, ratio(b)?.toFixed(2), b.leftoverG, b.rating, b.extraction, b.body, (b.issues || []).join('; '), b.notes].map(q).join(',');
   });
   download(`brew-journal-${dayStr(new Date())}.csv`, [cols.join(','), ...rows].join('\n'), 'text/csv');
 }
 function exportJSON() {
-  download(`brew-journal-${dayStr(new Date())}.json`, JSON.stringify({ app: 'brew-journal', version: 1, exportedAt: new Date().toISOString(), beans: S.beans, brews: S.brews }, null, 2), 'application/json');
+  download(`brew-journal-${dayStr(new Date())}.json`, JSON.stringify({ app: 'brew-journal', version: 1, exportedAt: new Date().toISOString(), beans: S.beans, pots: S.pots, brews: S.brews }, null, 2), 'application/json');
 }
 function importJSON(text) {
   try {
     const j = JSON.parse(text);
     if (!j || !Array.isArray(j.beans) || !Array.isArray(j.brews)) throw new Error('bad shape');
     if (!confirm(`Replace current data with ${j.brews.length} brews and ${j.beans.length} bags from this file?`)) return;
-    S.beans = j.beans; S.brews = j.brews.map(b => ({ puckPrep: [], issues: [], ...b })); save(); render(); toast('Import complete');
+    S.beans = j.beans; S.pots = Array.isArray(j.pots) ? j.pots : []; S.brews = j.brews.map(b => ({ puckPrep: [], issues: [], ...b })); save(); render(); toast('Import complete');
   } catch (e) { toast('Not a valid brew-journal JSON file'); }
 }
 
@@ -531,6 +597,10 @@ document.addEventListener('click', e => {
     case 'beanNew': ui.modal = { type: 'bean', isNew: true, obj: { id: uid(), roaster: '', name: '', roastLevel: 'Medium', roastDate: dayStr(new Date()), process: null, active: !S.beans.length } }; renderModal(); break;
     case 'beanEdit': ui.modal = { type: 'bean', obj: clone(beanById(ds.id)) }; renderModal(); break;
     case 'beanActive': S.beans.forEach(b => b.active = b.id === ds.id); save(); render(); toast('Active bag set'); break;
+    case 'potNew': ui.modal = { type: 'pot', isNew: true, obj: { id: uid(), name: '', brand: '', cups: 6, material: 'Aluminum', active: !S.pots.length } }; renderModal(); break;
+    case 'potEdit': ui.modal = { type: 'pot', obj: clone(potById(ds.id)) }; renderModal(); break;
+    case 'potActive': S.pots.forEach(p => p.active = p.id === ds.id); save(); render(); toast('Active pot set'); break;
+    case 'potDel': if (confirm('Delete this pot? Its brews stay in history.')) { S.pots = S.pots.filter(p => p.id !== ds.id); save(); render(); } break;
     case 'beanDel': if (confirm('Delete this bag? Its brews stay in history.')) { S.beans = S.beans.filter(b => b.id !== ds.id); save(); render(); } break;
     case 'seed': seed(); break;
     case 'unseed': if (confirm('Remove all sample brews and the sample bag?')) unseed(); break;

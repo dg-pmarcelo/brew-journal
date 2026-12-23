@@ -17,3 +17,4 @@ Template:
 | 0001 | [Vanilla JS, no framework or build step](0001-vanilla-js-no-build.md) | Accepted |
 | 0002 | [Persist in localStorage](0002-localstorage-persistence.md) | Accepted |
 | 0003 | [Network-first service worker](0003-network-first-service-worker.md) | Accepted |
+| 0004 | [Suggestion rules live in rules.js as data](0004-data-driven-suggestion-rules.md) | Accepted |
