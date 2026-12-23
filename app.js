@@ -5,8 +5,6 @@
 const KEY = 'brewjournal.v1';
 const EQUIP = { grinder: 'Baratza Encore' };
 const OPT = {
-  temp: ['Cold', 'Warm', 'Hot', 'Boiling'],
-  level: ['Just below valve', 'At valve', 'Well below valve'],
   puck: ['Level shake', 'Finger swipe', 'WDT', 'Filter paper'],
   heatInit: ['Low', 'Med-Low', 'Med'],
   heatMod: ['Constant Low', 'Med -> Drop Low', 'On/Off Surfing'],
@@ -18,7 +16,7 @@ const OPT = {
   cups: Object.keys(BREW_RULES.pot_sizes_ml),
   material: Object.keys(BREW_RULES.pot_materials),
 };
-const INPUT_FIELDS = ['waterTemp', 'waterLevel', 'coffeeDose', 'grind', 'puckPrep', 'heatInitial', 'heatMod'];
+const INPUT_FIELDS = ['waterTemp', 'waterAmount', 'coffeeDose', 'grind', 'puckPrep', 'heatInitial', 'heatMod'];
 const RATING_COLORS = { 1: '#c0605a', 2: '#c98a5a', 3: '#c9b45a', 4: '#8fb85f', 5: '#5fb87a' };
 
 /* ---------- helpers ---------- */
@@ -41,22 +39,37 @@ const clone = o => JSON.parse(JSON.stringify(o));
 /* ---------- state ---------- */
 function newDraft() {
   return {
-    waterTemp: null, waterLevel: null, coffeeDose: 24, grind: 14, puckPrep: [], heatInitial: null, heatMod: null,
-    tFirstDrop: null, tTotal: null, endState: null, quench: false, yield: null, leftoverG: null,
+    waterTemp: null, waterAmount: null, coffeeDose: 20, grind: 14, puckPrep: [], heatInitial: null, heatMod: null,
+    tFirstDrop: null, tTotal: null, endState: null, quench: false, yield: null,
+    extraWater: null, cream: null, milk: null, syrup: null, drinkRating: null,
     rating: null, extraction: null, body: null, issues: [], notes: '',
     timer: { start: null, firstDrop: null, cut: null }, phase: 1, cloned: false,
   };
 }
+// Schema 2: water temp in °C, water amount in g/mL, ratings out of 10, add-ins, leftover calculated.
+const SCHEMA = 2;
+const OLD_TEMP_C = { Cold: 20, Warm: 80, Hot: 90, Boiling: 100 };
+function migrateBrew(b) {
+  if (typeof b.waterTemp === 'string') b.waterTemp = OLD_TEMP_C[b.waterTemp] ?? null;
+  if (b.rating != null) b.rating *= 2;
+  b.waterAmount = b.waterAmount ?? null;
+  delete b.waterLevel; delete b.leftoverG;
+  return b;
+}
+function migrate(s) {
+  if ((s.schema || 1) < 2) { s.brews = s.brews.map(migrateBrew); if (s.draft) migrateBrew(s.draft); }
+  s.schema = SCHEMA; return s;
+}
 function load() {
   try {
     const s = JSON.parse(localStorage.getItem(KEY));
-    if (s && Array.isArray(s.beans) && Array.isArray(s.brews)) return { beans: s.beans, brews: s.brews, pots: Array.isArray(s.pots) ? s.pots : [], draft: { ...newDraft(), ...(s.draft || {}) } };
+    if (s && Array.isArray(s.beans) && Array.isArray(s.brews)) { migrate(s); return { beans: s.beans, brews: s.brews, pots: Array.isArray(s.pots) ? s.pots : [], draft: { ...newDraft(), ...(s.draft || {}) } }; }
   } catch (e) { /* fall through */ }
   return { beans: [], brews: [], pots: [], draft: newDraft() };
 }
 let S = load();
 const ui = { tab: 'brew', modal: null, hints: new Set() };
-const save = () => { try { localStorage.setItem(KEY, JSON.stringify({ version: 1, ...S })); } catch (e) { toast('Storage full or blocked'); } };
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify({ version: 1, schema: SCHEMA, ...S })); } catch (e) { toast('Storage full or blocked'); } };
 
 const sortedBrews = () => [...S.brews].sort((a, b) => b.ts - a.ts);
 const beanById = id => S.beans.find(b => b.id === id);
@@ -67,6 +80,7 @@ const potSize = p => `${p.cups}-cup (~${BREW_RULES.pot_sizes_ml[p.cups] ?? '?'} 
 const isPending = b => b.rating == null;
 const daysOff = (bean, ts) => bean && bean.roastDate ? Math.max(0, Math.floor((ts - parseDay(bean.roastDate).getTime()) / 86400000)) : null;
 const ratio = b => (b.yield && b.coffeeDose) ? b.yield / b.coffeeDose : null;
+const leftover = b => (b.waterAmount != null && b.yield != null) ? round1(b.waterAmount - b.yield) : null;
 
 /* ---------- diffs ---------- */
 function diffs(prev, cur, skipUnset) {
@@ -78,8 +92,8 @@ function diffs(prev, cur, skipUnset) {
   };
   chk('grind', 'Grind');
   chk('coffeeDose', 'Dose', v => v + 'g');
-  chk('waterTemp', 'Temp');
-  chk('waterLevel', 'Water');
+  chk('waterTemp', 'Temp', v => v + '°C');
+  chk('waterAmount', 'Water', v => v + 'g');
   chk('heatInitial', 'Heat');
   chk('heatMod', 'Mod');
   const pa = prev.puckPrep || [], pb = cur.puckPrep || [];
@@ -124,7 +138,7 @@ function suggest(b) {
     const tip = pot && BREW_RULES.pot_materials[pot.material]?.rule_tips?.[hit.id];
     return { title: hit.diagnosis, steps: [describe(hit.primary_action, b), describe(hit.secondary_action, b)], potTip: tip ? `${pot.name}: ${tip}` : null };
   }
-  if (b.rating >= 4) return { good: true, title: 'Dialed in', steps: ['Repeat the same recipe. Change one variable at a time if you experiment.'] };
+  if (b.rating >= 8) return { good: true, title: 'Dialed in', steps: ['Repeat the same recipe. Change one variable at a time if you experiment.'] };
   return { title: 'No clear issue', steps: ['Change one variable only (grind ±1 click) and compare.'] };
 }
 function suggestHtml(s, when) {
@@ -184,13 +198,18 @@ function download(name, text, type) {
 const HINTS = {
   grind: 'Baratza Encore click number. Higher = coarser. Moka pot usually sits around 12–16. Change 1 click at a time.',
   dose: 'Grams of dry coffee in the basket. Level it, do not tamp.',
-  waterLevel: 'How full the base is. Fill to just below the safety valve, never above it. Or type grams/mL.',
+  waterTemp: 'Temperature of the water you pour into the base, in °C. Hotter water means less time on the stove.',
+  waterAmount: 'How much water goes in the base, in g or mL. Keep it below the safety valve. Leftover is worked out for you as water − yield.',
   heatMod: 'What you do to the flame after it starts. "Med -> Drop Low": start at medium, then turn to low. "On/Off Surfing": pulse the burner to keep a gentle flow.',
   puck: 'How you prepared the grounds: level shake, finger swipe, WDT (stirring with a needle to break clumps), or a paper filter on top.',
   tFirstDrop: 'Seconds from START (heat on) until the first coffee drips out. Filled in for you by the timer.',
   tTotal: 'Seconds from first drop until you cut the heat. Filled in for you by the timer.',
   yield: 'Weight (g) or volume (mL) of coffee in the top chamber. Yield ÷ dose gives the ratio shown in Insights.',
-  leftoverG: 'Water still in the base after brewing. A lot of leftover water can mean it sputtered or the seal leaks.',
+  leftover: 'Water left in the base, worked out as water − yield. The grounds soak up some water too, so this reads high.',
+  extraWater: 'Hot water you add to the cup after brewing, in g or mL.',
+  addins: 'Anything added to the cup after brewing. Amounts in g or mL.',
+  drinkRating: 'Rate the finished drink, with your additions, from 1 to 10. The coffee rating on the Finish step is for the coffee on its own.',
+  rating: 'Rate the coffee as brewed, before additions, from 1 to 10.',
   end: 'How the brew finished. Blonde transition: stream turns pale. First gurgle: pot starts to hiss. Sputtered: spitting, uneven flow.',
   quench: 'Whether you cooled the base with cold water to stop extraction right away.',
   extraction: 'How it tastes. 1 = sour or thin (under-extracted), 3 = balanced, 5 = bitter or harsh (over-extracted).',
@@ -207,37 +226,45 @@ const pills = (scope, field, opts, cur, o = {}) => `<div class="pills">${opts.ma
   const on = o.multi ? (cur || []).includes(v) : String(cur) === String(v);
   return `<button type="button" class="pill${on ? ' on' : ''}" data-scope="${scope}" data-${o.multi ? 'multi' : 'pill'}="${field}" data-val="${esc(v)}"${o.req ? ' data-req="1"' : ''}>${esc(v)}</button>`;
 }).join('')}</div>`;
-const stepper = (scope, field, val, step, label, min, max, key) => `<div class="stepper">
-  <button type="button" data-scope="${scope}" data-step="${field}" data-d="${-step}" data-min="${min}" data-max="${max}" aria-label="decrease ${label}">−</button>
+const stepper = (scope, field, val, step, label, min, max, key, def) => `<div class="stepper">
+  <button type="button" data-scope="${scope}" data-step="${field}" data-d="${-step}" data-min="${min}" data-max="${max}" data-def="${def}" aria-label="decrease ${label}">−</button>
   <div class="val"><b>${val == null ? '–' : val}</b><span>${label} ${info(key)}</span></div>
-  <button type="button" data-scope="${scope}" data-step="${field}" data-d="${step}" data-min="${min}" data-max="${max}" aria-label="increase ${label}">+</button></div>`;
+  <button type="button" data-scope="${scope}" data-step="${field}" data-d="${step}" data-min="${min}" data-max="${max}" data-def="${def}" aria-label="increase ${label}">+</button></div>`;
 const field = (scope, f, val, label, type = 'num', extra = '', key = '') => `<label class="f">${label} ${key ? info(key) : ''}</label>
   <input ${type === 'num' ? 'type="number" inputmode="decimal" step="any"' : 'type="text"'} data-scope="${scope}" data-in="${f}" data-type="${type}" value="${esc(val ?? '')}" ${extra}>${key ? hintOf(key) : ''}`;
 
 function inputsForm(sc, o) {
   return `
-  <div class="two">${stepper(sc, 'grind', o.grind, 1, 'Grind (clicks)', 1, 40, 'grind')}${stepper(sc, 'coffeeDose', o.coffeeDose, 0.5, 'Dose (g)', 5, 60, 'dose')}</div>${hintOf('grind')}${hintOf('dose')}
-  <h3>Water temp</h3>${pills(sc, 'waterTemp', OPT.temp, o.waterTemp)}
-  <h3>Water level ${info('waterLevel')}</h3>${hintOf('waterLevel')}${pills(sc, 'waterLevel', OPT.level, o.waterLevel)}
-  ${field(sc, 'waterLevel', o.waterLevel, 'or custom (e.g. 190g / 200mL)', 'text')}
+  <div class="two">${stepper(sc, 'grind', o.grind, 1, 'Grind (clicks)', 1, 40, 'grind', 14)}${stepper(sc, 'coffeeDose', o.coffeeDose, 0.5, 'Dose (g)', 5, 60, 'dose', 20)}</div>${hintOf('grind')}${hintOf('dose')}
+  <div class="two" style="margin-top:10px">${stepper(sc, 'waterTemp', o.waterTemp, 5, 'Water temp (°C)', 20, 100, 'waterTemp', 95)}${stepper(sc, 'waterAmount', o.waterAmount, 10, 'Water (g/mL)', 50, 700, 'waterAmount', 250)}</div>${hintOf('waterTemp')}${hintOf('waterAmount')}
   <h3>Heat profile</h3>
   <div class="small muted" style="margin-bottom:6px">Initial heat</div>${pills(sc, 'heatInitial', OPT.heatInit, o.heatInitial)}
   <div class="small muted" style="margin:10px 0 6px">Modulation ${info('heatMod')}</div>${hintOf('heatMod')}${pills(sc, 'heatMod', OPT.heatMod, o.heatMod)}
   <h3>Puck prep ${info('puck')}</h3>${hintOf('puck')}${pills(sc, 'puckPrep', OPT.puck, o.puckPrep, { multi: true })}`;
 }
 function finishForm(sc, o) {
+  const lo = leftover(o);
   return `
   <div class="row"><div class="grow">${field(sc, 'tFirstDrop', o.tFirstDrop, 'Time to first drop (s)', 'num', '', 'tFirstDrop')}</div><div class="grow">${field(sc, 'tTotal', o.tTotal, 'Total brew time (s)', 'num', '', 'tTotal')}</div></div>
-  <div class="row"><div class="grow">${field(sc, 'yield', o.yield, 'Yield (g or mL)', 'num', '', 'yield')}</div><div class="grow">${field(sc, 'leftoverG', o.leftoverG, 'Leftover water (g)', 'num', '', 'leftoverG')}</div></div>
+  ${field(sc, 'yield', o.yield, 'Yield (g or mL)', 'num', '', 'yield')}
+  <div class="small muted" style="margin-top:6px">Leftover in base ≈ <b>${lo != null ? lo + ' g' : '–'}</b> (water − yield) ${info('leftover')}</div>${hintOf('leftover')}
   <h3>End state ${info('end')}</h3>${hintOf('end')}${pills(sc, 'endState', OPT.end, o.endState)}
   <div class="tglrow gap"><span>Cold-water quench ${info('quench')}</span>
     <button type="button" class="pill${o.quench ? ' on' : ''}" data-scope="${sc}" data-bool="quench">${o.quench ? 'Yes' : 'No'}</button></div>${hintOf('quench')}`;
 }
+const rating10 = (sc, key, o) => `<div class="rate10">${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => `<button type="button" class="${o[key] === n ? 'on' : ''}" data-scope="${sc}" data-star="${n}" data-key="${key}" aria-label="${n} out of 10">${n}</button>`).join('')}</div>`;
+function addinsForm(sc, o) {
+  return `
+  <h3>Added after the brew ${info('addins')}</h3>${hintOf('addins')}
+  <div class="row"><div class="grow">${field(sc, 'extraWater', o.extraWater, 'Extra hot water (g/mL)', 'num', '', 'extraWater')}</div><div class="grow">${field(sc, 'cream', o.cream, 'Cream (g/mL)')}</div></div>
+  <div class="row"><div class="grow">${field(sc, 'milk', o.milk, 'Milk (g/mL)')}</div><div class="grow">${field(sc, 'syrup', o.syrup, 'Syrup (g/mL)')}</div></div>
+  <h3>Drink rating (1–10) ${info('drinkRating')}</h3>${hintOf('drinkRating')}${rating10(sc, 'drinkRating', o)}`;
+}
 function tasteForm(sc, o) {
   const ex = o.extraction;
   return `
-  <h3>Overall rating</h3>
-  <div class="stars">${[1, 2, 3, 4, 5].map(n => `<button type="button" class="${o.rating >= n ? 'on' : ''}" data-scope="${sc}" data-star="${n}" aria-label="${n} stars">★</button>`).join('')}</div>
+  <h3>Coffee rating (1–10) ${info('rating')}</h3>${hintOf('rating')}
+  ${rating10(sc, 'rating', o)}
   <h3>Extraction <span class="small" style="text-transform:none;letter-spacing:0">${ex == null ? '(not set)' : ''}</span> ${info('extraction')}</h3>${hintOf('extraction')}
   <input type="range" min="1" max="5" step="1" value="${ex ?? 3}" data-scope="${sc}" data-range="extraction" style="opacity:${ex == null ? .45 : 1}">
   <div class="row between small muted"><span>1 Sour</span><span>3 Balanced</span><span>5 Bitter</span></div>
@@ -271,7 +298,7 @@ function viewBrew() {
     <div class="small" style="margin-top:6px">${fmtDate(pend[0].ts)} brew${pend.length > 1 ? ` (+${pend.length - 1} more)` : ''} needs a rating</div></div>
     <button class="btn sm" data-act="edit" data-id="${pend[0].id}">Rate now</button></div></div>`;
 
-  h += `<div class="card"><div class="small muted">Next brew suggestion</div>${sg ? suggestHtml(sg) + `<div class="small muted">Based on ${fmtDate(rated.ts)} · ${'★'.repeat(rated.rating)}</div>` : `<div class="muted" style="margin-top:6px">Rate a brew to get a suggestion.</div>`}</div>`;
+  h += `<div class="card"><div class="small muted">Next brew suggestion</div>${sg ? suggestHtml(sg) + `<div class="small muted">Based on ${fmtDate(rated.ts)} · ${rated.rating}/10</div>` : `<div class="muted" style="margin-top:6px">Rate a brew to get a suggestion.</div>`}</div>`;
 
   if (!S.brews.length && !S.beans.length) h += `<div class="card"><div class="muted">Fresh start. Load sample data to try the Insights chart and Clone flow.</div>
     <button class="btn gap" data-act="seed">Load sample data</button></div>`;
@@ -282,15 +309,20 @@ function viewBrew() {
   if (ch.length > 1) h += `<div class="gap"><span class="badge warn" title="${esc(ch.join(', '))}">⚠ ${ch.length} variables changed vs. last brew</span></div>`;
   else if (ch.length === 1) h += `<div class="gap"><span class="badge">1 change: ${esc(ch[0])}</span></div>`;
 
-  h += `<div class="phases">${['1 · Prep', '2 · Timer', '3 · Finish'].map((l, i) => `<button class="${d.phase === i + 1 ? 'on' : ''}" data-act="phase" data-n="${i + 1}">${l}</button>`).join('')}</div>`;
+  h += `<div class="phases">${['1 · Prep', '2 · Timer', '3 · Finish', '4 · Add-ins'].map((l, i) => `<button class="${d.phase === i + 1 ? 'on' : ''}" data-act="phase" data-n="${i + 1}">${l}</button>`).join('')}</div>`;
 
   if (d.phase === 1) {
     h += inputsForm('draft', d) + `<div class="gap"><button class="btn primary" data-act="phase" data-n="2">Next: Timer →</button></div>`;
   } else if (d.phase === 2) {
     h += timerPanel(d);
-  } else {
+  } else if (d.phase === 3) {
     h += finishForm('draft', d) + tasteForm('draft', d) + `
       <div class="gap row"><button class="btn" data-act="save" data-rate="0">Save &amp; Rate Later</button>
+      <button class="btn primary" data-act="phase" data-n="4">Next: Add-ins →</button></div>
+      <button class="btn ghost danger gap" data-act="discard">Discard this brew</button>`;
+  } else {
+    h += addinsForm('draft', d) + `
+      <div class="gap row"><button class="btn ghost" data-act="phase" data-n="3">← Back</button>
       <button class="btn primary" data-act="save" data-rate="1">Save Brew</button></div>
       <button class="btn ghost danger gap" data-act="discard">Discard this brew</button>`;
   }
@@ -308,6 +340,7 @@ function timerPanel(d) {
 }
 
 /* ---------- History view ---------- */
+const addinsText = b => [['extraWater', 'water'], ['cream', 'cream'], ['milk', 'milk'], ['syrup', 'syrup']].filter(([k]) => b[k]).map(([k, n]) => `${b[k]}g ${n}`).join(', ');
 function viewHistory() {
   const list = sortedBrews(), asc = [...S.brews].sort((a, b) => a.ts - b.ts);
   if (!list.length) return `<h2>History</h2><div class="empty">No brews yet.</div>`;
@@ -316,9 +349,10 @@ function viewHistory() {
     const d = prev ? diffs(prev, b) : null;
     const dOff = daysOff(bean, b.ts);
     return `<div class="card hist"><div class="top"><div class="title">${fmtDate(b.ts)} <span class="muted small">${fmtTime(b.ts)}</span></div>
-      <div class="rate">${isPending(b) ? '<span class="badge warn">Pending Taste</span>' : '★'.repeat(b.rating) + '<span class="muted">' + '★'.repeat(5 - b.rating) + '</span>'}</div></div>
+      <div class="rate">${isPending(b) ? '<span class="badge warn">Pending Taste</span>' : `${b.rating}/10`}${b.drinkRating != null ? ` <span class="muted small">· drink ${b.drinkRating}/10</span>` : ''}</div></div>
       <div class="small muted">${bean ? esc(bean.name) + (dOff != null ? ` · ${dOff}d off roast` : '') : 'No bag'}${potById(b.potId) ? ' · ' + esc(potById(b.potId).name) : ''}</div>
-      <div class="stat"><span>Grind <b>${b.grind ?? '–'}</b></span><span>Dose <b>${b.coffeeDose ?? '–'}g</b></span><span>Time <b>${fmtDur(b.tTotal)}</b></span>${ratio(b) ? `<span>Ratio <b>1:${ratio(b).toFixed(1)}</b></span>` : ''}</div>
+      <div class="stat"><span>Grind <b>${b.grind ?? '–'}</b></span><span>Dose <b>${b.coffeeDose ?? '–'}g</b></span><span>Time <b>${fmtDur(b.tTotal)}</b></span>${b.waterTemp != null ? `<span>Temp <b>${b.waterTemp}°C</b></span>` : ''}${ratio(b) ? `<span>Ratio <b>1:${ratio(b).toFixed(1)}</b></span>` : ''}</div>
+      ${addinsText(b) ? `<div class="small muted" style="margin-top:6px">Added: ${esc(addinsText(b))}</div>` : ''}
       <div class="delta">${d == null ? 'First brew' : d.length ? 'Δ vs previous: <i>' + d.map(esc).join(' · ') + '</i>' : 'Same as previous'}</div>
       <div class="row gap"><button class="btn sm" data-act="edit" data-id="${b.id}">${isPending(b) ? 'Rate' : 'Edit'}</button>
       <button class="btn sm danger" data-act="del" data-id="${b.id}">Delete</button></div></div>`;
@@ -326,7 +360,7 @@ function viewHistory() {
 }
 
 /* ---------- charts ---------- */
-const ratingColor = r => r == null ? '#7d838c' : RATING_COLORS[Math.round(r)];
+const ratingColor = r => r == null ? '#7d838c' : RATING_COLORS[clamp(Math.ceil(r / 2), 1, 5)];
 function scatter(brews) {
   const pts = brews.filter(b => b.grind != null && b.tTotal > 0);
   if (!pts.length) return '<div class="empty">Log brews with a grind and timer to see the chart.</div>';
@@ -341,7 +375,7 @@ function scatter(brews) {
   const seen = {};
   pts.forEach(p => {
     const k = p.grind + '|' + p.tTotal, n = seen[k] = (seen[k] || 0) + 1, off = (n - 1) * 7;
-    s += `<circle cx="${X(p.grind) + off}" cy="${Y(p.tTotal)}" r="7" fill="${ratingColor(p.rating)}" fill-opacity=".9" stroke="#14161a" stroke-width="1.5"><title>${fmtDate(p.ts)} · grind ${p.grind} · ${p.tTotal}s · ${p.rating ?? 'unrated'}★</title></circle>`;
+    s += `<circle cx="${X(p.grind) + off}" cy="${Y(p.tTotal)}" r="7" fill="${ratingColor(p.rating)}" fill-opacity=".9" stroke="#14161a" stroke-width="1.5"><title>${fmtDate(p.ts)} · grind ${p.grind} · ${p.tTotal}s · ${p.rating != null ? p.rating + '/10' : 'unrated'}</title></circle>`;
   });
   return s + '</svg><div class="legend"><span>poor</span><div class="bar"></div><span>good</span><span style="margin-left:auto">● unrated</span></div>';
 }
@@ -368,8 +402,8 @@ function viewInsights() {
   const best = Object.entries(byGrind).map(([g, r]) => [g, avg(r), r.length]).sort((a, b) => b[1] - a[1])[0];
   let h = `<h2>Insights</h2><div class="tiles">
     <div class="tile"><b>${all.length}</b><span>brews</span></div>
-    <div class="tile"><b>${rated.length ? avg(rated.map(b => b.rating)).toFixed(1) : '–'}</b><span>avg rating</span></div>
-    <div class="tile"><b>${best ? best[0] : '–'}</b><span>best grind${best ? ` (${best[1].toFixed(1)}★)` : ''}</span></div></div>
+    <div class="tile"><b>${rated.length ? avg(rated.map(b => b.rating)).toFixed(1) : '–'}</b><span>avg rating /10</span></div>
+    <div class="tile"><b>${best ? best[0] : '–'}</b><span>best grind${best ? ` (${best[1].toFixed(1)}/10)` : ''}</span></div></div>
     <div class="card"><h3 style="margin-top:0">Grind vs. brew time ${info('scatter')}</h3>${hintOf('scatter')}${scatter(all)}</div>
     <div class="card"><h3 style="margin-top:0">Yield ratio trend ${info('ratio')}</h3>${hintOf('ratio')}${lineChart(all)}</div>
     <div class="card"><h3 style="margin-top:0">Suggestions</h3>`;
@@ -402,7 +436,7 @@ function viewPots() {
       <div class="small muted">${esc(p.brand || '')}</div></div>${p.active ? '<span class="badge accent">Active</span>' : ''}</div>
       <div class="chips"><span class="badge">${potSize(p)}</span><span class="badge">${esc(p.material)}</span></div>
       ${note ? `<div class="small muted" style="margin-top:8px">${esc(note)}</div>` : ''}
-      <div class="stat"><span>Avg rating <b>${a != null ? a.toFixed(1) + '★' : '–'}</b></span><span>Brews <b>${bs.length}</b></span></div>
+      <div class="stat"><span>Avg rating <b>${a != null ? a.toFixed(1) + '/10' : '–'}</b></span><span>Brews <b>${bs.length}</b></span></div>
       <div class="row gap">${p.active ? '' : `<button class="btn sm" data-act="potActive" data-id="${p.id}">Set active</button>`}
       <button class="btn sm ghost" data-act="potEdit" data-id="${p.id}">Edit</button><button class="btn sm danger" data-act="potDel" data-id="${p.id}">Delete</button></div></div>`;
   }).join('');
@@ -415,7 +449,7 @@ function viewBags() {
     return `<div class="card${b.active ? ' accent' : ''}"><div class="banner"><div><div class="title">${esc(b.name)}</div>
       <div class="small muted">${esc(b.roaster)}</div></div>${b.active ? '<span class="badge accent">Active</span>' : ''}</div>
       <div class="chips"><span class="badge">${esc(b.roastLevel)}</span>${b.process ? `<span class="badge">${esc(b.process)}</span>` : ''}${b.roastDate ? `<span class="badge">Roasted ${esc(b.roastDate)} · ${daysOff(b, Date.now())}d</span>` : ''}</div>
-      <div class="stat"><span>Avg rating <b>${a != null ? a.toFixed(1) + '★' : '–'}</b></span><span>Brews <b>${bs.length}</b></span></div>
+      <div class="stat"><span>Avg rating <b>${a != null ? a.toFixed(1) + '/10' : '–'}</b></span><span>Brews <b>${bs.length}</b></span></div>
       <div class="row gap">${b.active ? '' : `<button class="btn sm" data-act="beanActive" data-id="${b.id}">Set active</button>`}
       <button class="btn sm ghost" data-act="beanEdit" data-id="${b.id}">Edit</button><button class="btn sm danger" data-act="beanDel" data-id="${b.id}">Delete</button></div></div>`;
   }).join('');
@@ -433,7 +467,7 @@ function renderModal() {
       <label class="f">When</label><input type="datetime-local" data-scope="modal" data-in="ts" data-type="dt" value="${toLocalInput(o.ts)}">
       <label class="f">Bean bag</label><select data-scope="modal" data-in="beanId" data-type="text"><option value="">— none —</option>${S.beans.map(b => `<option value="${b.id}"${b.id === o.beanId ? ' selected' : ''}>${esc(b.name)}</option>`).join('')}</select>
       <label class="f">Moka pot</label><select data-scope="modal" data-in="potId" data-type="text"><option value="">— none —</option>${S.pots.map(p => `<option value="${p.id}"${p.id === o.potId ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select>
-      ${inputsForm('modal', o)}<h3>Process</h3>${finishForm('modal', o)}<h3 style="margin-top:22px">Taste</h3>${tasteForm('modal', o)}`;
+      ${inputsForm('modal', o)}<h3>Process</h3>${finishForm('modal', o)}<h3 style="margin-top:22px">Taste</h3>${tasteForm('modal', o)}${addinsForm('modal', o)}`;
   } else if (md.type === 'pot') {
     h = `<h2>${md.isNew ? 'Add' : 'Edit'} moka pot</h2>${field('modal', 'name', o.name, 'Name (e.g. Diego 6-cup)', 'text')}${field('modal', 'brand', o.brand, 'Brand (optional)', 'text')}
       <h3>Size (cups)</h3>${pills('modal', 'cups', OPT.cups, o.cups, { req: true })}
@@ -481,17 +515,17 @@ function cutHeat() {
 function saveBrew(rate) {
   const d = S.draft;
   const b = { id: uid(), ts: d.timer.start || Date.now(), beanId: activeBean()?.id || null, potId: activePot()?.id || null };
-  [...INPUT_FIELDS, 'tFirstDrop', 'tTotal', 'endState', 'quench', 'yield', 'leftoverG', 'notes'].forEach(f => b[f] = Array.isArray(d[f]) ? [...d[f]] : d[f]);
-  if (rate) { b.rating = d.rating; b.extraction = d.extraction; b.body = d.body; b.issues = [...d.issues]; }
-  else { b.rating = null; b.extraction = null; b.body = null; b.issues = []; }
+  [...INPUT_FIELDS, 'tFirstDrop', 'tTotal', 'endState', 'quench', 'yield', 'extraWater', 'cream', 'milk', 'syrup', 'notes'].forEach(f => b[f] = Array.isArray(d[f]) ? [...d[f]] : d[f]);
+  if (rate) { b.rating = d.rating; b.drinkRating = d.drinkRating; b.extraction = d.extraction; b.body = d.body; b.issues = [...d.issues]; }
+  else { b.rating = null; b.drinkRating = null; b.extraction = null; b.body = null; b.issues = []; }
   S.brews.push(b); S.draft = newDraft(); lockOff(); save();
   ui.tab = rate && b.rating ? 'history' : 'brew'; render(); window.scrollTo(0, 0);
   toast(rate && b.rating ? 'Brew saved' : 'Saved · pending taste');
 }
 function cleanBrew(o) {
   o.coffeeDose = num(o.coffeeDose); o.grind = num(o.grind);
-  ['tFirstDrop', 'tTotal', 'yield', 'leftoverG'].forEach(f => o[f] = num(o[f]));
-  if (!o.waterLevel) o.waterLevel = null; if (!o.ts || isNaN(o.ts)) o.ts = Date.now();
+  ['tFirstDrop', 'tTotal', 'yield', 'waterTemp', 'waterAmount', 'extraWater', 'cream', 'milk', 'syrup'].forEach(f => o[f] = num(o[f]));
+  if (!o.ts || isNaN(o.ts)) o.ts = Date.now();
   o.beanId = o.beanId || null; o.potId = o.potId || null; return o;
 }
 function saveModal() {
@@ -502,6 +536,8 @@ function saveModal() {
   } else if (md.type === 'pot') {
     if (!o.name.trim()) { toast('Enter a pot name'); return; }
     o.cups = +o.cups;
+    const unlinked = S.brews.filter(b => !b.potId);
+    if (md.isNew && !S.pots.length && unlinked.length && confirm(`Link your ${unlinked.length} existing brews to this pot?`)) unlinked.forEach(b => b.potId = o.id);
     if (o.active) S.pots.forEach(p => p.active = false);
     if (md.isNew) S.pots.push(o); else S.pots[S.pots.findIndex(p => p.id === o.id)] = o;
   } else {
@@ -520,20 +556,20 @@ function seed() {
     S.beans.push({ id: bid, roaster: 'Sample Roasters', name: 'Brazil Cerrado', roastLevel: 'Medium-Dark', roastDate: dayStr(rd), process: 'Natural', active: !activeBean(), seed: true });
   }
   if (!potById('seed-pot')) S.pots.push({ id: 'seed-pot', name: 'Diego 6-cup', brand: 'Diego', cups: 6, material: 'Stainless steel', active: !activePot(), seed: true });
-  const base = { waterLevel: 'Just below valve', coffeeDose: 24, quench: true };
+  const base = { waterAmount: 200, coffeeDose: 20, quench: true };
   const rows = [
-    // day offset, grind, temp, heatInit, heatMod, puck, first, total, end, yield, leftover, rating, ext, body, issues, notes
-    [-6, 12, 'Hot', 'Med', 'Med -> Drop Low', ['Level shake'], 140, 98, 'Sputtered', 155, 18, 2, 5, 'Heavy/Muddy', ['Burnt/Metallic', 'Sputtered Early'], 'Harsh and smoky.'],
-    [-5, 13, 'Hot', 'Med-Low', 'Constant Low', ['Level shake', 'Filter paper'], 165, 84, 'Blonde transition', 170, 6, 3, 4, 'Syrupy', ['Astringent'], 'Better but dry finish.'],
-    [-4, 14, 'Boiling', 'Med-Low', 'Med -> Drop Low', ['Level shake', 'Filter paper'], 120, 70, 'Blonde transition', 178, 5, 4, 3, 'Syrupy', [], 'Sweet, chocolatey.'],
-    [-3, 15, 'Boiling', 'Med-Low', 'Constant Low', ['Level shake', 'Filter paper'], 125, 58, 'Blonde transition', 182, 4, 3, 2, 'Watery', ['Weak/Hollow'], 'Thin.'],
-    [-2, 14, 'Boiling', 'Med-Low', 'Med -> Drop Low', ['Level shake', 'Filter paper'], 118, 72, 'First gurgle', 176, 5, 5, 3, 'Syrupy', [], 'Best cup of the week.'],
-    [-1, 14, 'Boiling', 'Med-Low', 'Med -> Drop Low', ['Level shake', 'Filter paper'], 122, 74, 'Blonde transition', 177, 5, null, null, null, [], ''],
+    // day offset, grind, temp °C, heatInit, heatMod, puck, first, total, end, yield, rating /10, extraction, body, issues, notes
+    [-6, 12, 90, 'Med', 'Med -> Drop Low', ['Level shake'], 140, 98, 'Sputtered', 130, 4, 5, 'Heavy/Muddy', ['Burnt/Metallic', 'Sputtered Early'], 'Harsh and smoky.'],
+    [-5, 13, 90, 'Med-Low', 'Constant Low', ['Level shake', 'Filter paper'], 165, 84, 'Blonde transition', 142, 6, 4, 'Syrupy', ['Astringent'], 'Better but dry finish.'],
+    [-4, 14, 100, 'Med-Low', 'Med -> Drop Low', ['Level shake', 'Filter paper'], 120, 70, 'Blonde transition', 150, 8, 3, 'Syrupy', [], 'Sweet, chocolatey.', { extraWater: 40, milk: 30, drinkRating: 9 }],
+    [-3, 15, 100, 'Med-Low', 'Constant Low', ['Level shake', 'Filter paper'], 125, 58, 'Blonde transition', 153, 6, 2, 'Watery', ['Weak/Hollow'], 'Thin.'],
+    [-2, 14, 100, 'Med-Low', 'Med -> Drop Low', ['Level shake', 'Filter paper'], 118, 72, 'First gurgle', 148, 10, 3, 'Syrupy', [], 'Best cup of the week.', { extraWater: 50, drinkRating: 10 }],
+    [-1, 14, 100, 'Med-Low', 'Med -> Drop Low', ['Level shake', 'Filter paper'], 122, 74, 'Blonde transition', 150, null, null, null, [], ''],
   ];
   rows.forEach(r => {
     const d = new Date(); d.setDate(d.getDate() + r[0]); d.setHours(7, 10 + Math.abs(r[0]) * 3, 0, 0);
     S.brews.push({ ...base, id: uid(), seed: true, ts: d.getTime(), beanId: bid, potId: 'seed-pot', grind: r[1], waterTemp: r[2], heatInitial: r[3], heatMod: r[4], puckPrep: r[5],
-      tFirstDrop: r[6], tTotal: r[7], endState: r[8], yield: r[9], leftoverG: r[10], rating: r[11], extraction: r[12], body: r[13], issues: r[14], notes: r[15] });
+      tFirstDrop: r[6], tTotal: r[7], endState: r[8], yield: r[9], rating: r[10], extraction: r[11], body: r[12], issues: r[13], notes: r[14], ...(r[15] || {}) });
   });
   save(); render(); toast('Sample data loaded');
 }
@@ -543,25 +579,26 @@ function unseed() {
 
 /* ---------- export / import ---------- */
 function exportCSV() {
-  const cols = ['id', 'date', 'pot', 'pot_cups', 'pot_material', 'bean_roaster', 'bean_name', 'roast_level', 'roast_date', 'days_off_roast', 'water_temp', 'water_level', 'coffee_dose_g', 'grind', 'puck_prep',
-    'heat_initial', 'heat_modulation', 'time_to_first_drop_s', 'total_brew_time_s', 'end_state', 'quench', 'yield', 'yield_ratio', 'leftover_water_g', 'rating', 'extraction', 'body', 'issues', 'notes'];
+  const cols = ['id', 'date', 'pot', 'pot_cups', 'pot_material', 'bean_roaster', 'bean_name', 'roast_level', 'roast_date', 'days_off_roast', 'water_temp_c', 'water_amount', 'coffee_dose_g', 'grind', 'puck_prep',
+    'heat_initial', 'heat_modulation', 'time_to_first_drop_s', 'total_brew_time_s', 'end_state', 'quench', 'yield', 'yield_ratio', 'leftover_water_g', 'coffee_rating', 'extraction', 'body', 'issues', 'notes', 'extra_water', 'cream', 'milk', 'syrup', 'drink_rating'];
   const q = v => { v = v == null ? '' : String(v); return /[",\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
   const rows = [...S.brews].sort((a, b) => a.ts - b.ts).map(b => {
     const bn = beanById(b.beanId);
     const pt = potById(b.potId);
-    return [b.id, new Date(b.ts).toISOString(), pt?.name, pt?.cups, pt?.material, bn?.roaster, bn?.name, bn?.roastLevel, bn?.roastDate, daysOff(bn, b.ts), b.waterTemp, b.waterLevel, b.coffeeDose, b.grind, (b.puckPrep || []).join('; '),
-      b.heatInitial, b.heatMod, b.tFirstDrop, b.tTotal, b.endState, b.quench ? 'yes' : 'no', b.yield, ratio(b)?.toFixed(2), b.leftoverG, b.rating, b.extraction, b.body, (b.issues || []).join('; '), b.notes].map(q).join(',');
+    return [b.id, new Date(b.ts).toISOString(), pt?.name, pt?.cups, pt?.material, bn?.roaster, bn?.name, bn?.roastLevel, bn?.roastDate, daysOff(bn, b.ts), b.waterTemp, b.waterAmount, b.coffeeDose, b.grind, (b.puckPrep || []).join('; '),
+      b.heatInitial, b.heatMod, b.tFirstDrop, b.tTotal, b.endState, b.quench ? 'yes' : 'no', b.yield, ratio(b)?.toFixed(2), leftover(b), b.rating, b.extraction, b.body, (b.issues || []).join('; '), b.notes, b.extraWater, b.cream, b.milk, b.syrup, b.drinkRating].map(q).join(',');
   });
   download(`brew-journal-${dayStr(new Date())}.csv`, [cols.join(','), ...rows].join('\n'), 'text/csv');
 }
 function exportJSON() {
-  download(`brew-journal-${dayStr(new Date())}.json`, JSON.stringify({ app: 'brew-journal', version: 1, exportedAt: new Date().toISOString(), beans: S.beans, pots: S.pots, brews: S.brews }, null, 2), 'application/json');
+  download(`brew-journal-${dayStr(new Date())}.json`, JSON.stringify({ app: 'brew-journal', version: 1, schema: SCHEMA, exportedAt: new Date().toISOString(), beans: S.beans, pots: S.pots, brews: S.brews }, null, 2), 'application/json');
 }
 function importJSON(text) {
   try {
     const j = JSON.parse(text);
     if (!j || !Array.isArray(j.beans) || !Array.isArray(j.brews)) throw new Error('bad shape');
     if (!confirm(`Replace current data with ${j.brews.length} brews and ${j.beans.length} bags from this file?`)) return;
+    migrate(j);
     S.beans = j.beans; S.pots = Array.isArray(j.pots) ? j.pots : []; S.brews = j.brews.map(b => ({ puckPrep: [], issues: [], ...b })); save(); render(); toast('Import complete');
   } catch (e) { toast('Not a valid brew-journal JSON file'); }
 }
@@ -574,10 +611,10 @@ document.addEventListener('click', e => {
   if (ds.pill) { const o = target(sc); o[ds.pill] = (o[ds.pill] === ds.val && !ds.req) ? null : ds.val; persistScope(sc); return refresh(sc); }
   if (ds.multi) { const o = target(sc), a = o[ds.multi] || (o[ds.multi] = []), i = a.indexOf(ds.val); i < 0 ? a.push(ds.val) : a.splice(i, 1); persistScope(sc); return refresh(sc); }
   if (ds.step) {
-    const o = target(sc), cur = num(o[ds.step]) ?? (ds.step === 'grind' ? 14 : 24);
+    const o = target(sc), cur = num(o[ds.step]) ?? +ds.def;
     o[ds.step] = round1(Math.min(+ds.max, Math.max(+ds.min, cur + +ds.d))); persistScope(sc); return refresh(sc);
   }
-  if (ds.star) { const o = target(sc); o.rating = o.rating === +ds.star ? null : +ds.star; persistScope(sc); return refresh(sc); }
+  if (ds.star) { const o = target(sc), k = ds.key || 'rating'; o[k] = o[k] === +ds.star ? null : +ds.star; persistScope(sc); return refresh(sc); }
   if (ds.bool) { const o = target(sc); o[ds.bool] = !o[ds.bool]; persistScope(sc); return refresh(sc); }
   if (ds.clearex) { target(sc).extraction = null; persistScope(sc); return refresh(sc); }
   switch (ds.act) {

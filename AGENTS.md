@@ -23,7 +23,9 @@ brew-journal is a mobile-first, zero-backend web app for logging daily Moka pot 
 
 ## Data and offline
 
-- Shape of `beans` and `brews` is defined by `seed()` and `saveBrew()` in `app.js`. A brew with `rating == null` is "Pending Taste".
+- Shape of `beans`, `pots` and `brews` is defined by `seed()` and `saveBrew()` in `app.js`. A brew with `rating == null` is "Pending Taste". Ratings are 1–10; extraction is 1–5.
+- Stored data carries `schema` (`SCHEMA` in `app.js`). Changing a record field means bumping it and extending `migrate()` so old data and imports still load.
+- Suggestion rules and pot notes are data in `rules.js`; how logged data maps to rule tags is `tagsOf()` in `app.js`.
 - `sw.js` is network-first with a cache fallback. Add new static files to its `FILES` list.
 
 ## Docs

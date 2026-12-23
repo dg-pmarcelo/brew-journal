@@ -118,3 +118,6 @@ svg.chart .grid{stroke:var(--line);stroke-width:1}
 .info{background:none;border:0;color:var(--muted);font-size:1rem;padding:0 6px;min-width:32px;min-height:32px;vertical-align:middle;cursor:pointer;text-transform:none;letter-spacing:0}
 .info.on{color:var(--accent)}
 .hint{background:var(--surface2);border:1px solid var(--line);border-left:3px solid var(--accent-dim);border-radius:10px;padding:8px 12px;margin:6px 0;font-size:.85rem;color:var(--text)}
+.rate10{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}
+.rate10 button{min-height:52px;background:var(--surface2);border:1px solid var(--line);border-radius:12px;font-size:1.1rem;color:var(--muted);cursor:pointer}
+.rate10 button.on{background:var(--accent-dim);border-color:var(--accent);color:#e6cfa6}

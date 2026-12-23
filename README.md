@@ -4,7 +4,9 @@ Mobile-first, zero-backend journal for daily Moka pot brews. Vanilla HTML/CSS/JS
 
 - Data lives in `localStorage` (key `brewjournal.v1`). Export JSON/CSV and import JSON from the Insights tab.
 - The brew timer holds a Wake Lock so the screen stays on (needs HTTPS or localhost).
-- Default gear: 6-cup Diego Moka pot, Baratza Encore.
+- Brew flow: Prep → Timer → Finish → Add-ins. Coffee and drink are rated 1–10; leftover water is calculated.
+- Gear: moka pots and bean bags are inventories (Beans tab); the grinder is a Baratza Encore.
+- Suggestions come from the rules in `rules.js`.
 
 ## Run
 
