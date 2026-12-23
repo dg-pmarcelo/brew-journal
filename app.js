@@ -490,7 +490,7 @@ function renderModal() {
 function render() {
   const v = ui.tab === 'brew' ? viewBrew() : ui.tab === 'history' ? viewHistory() : ui.tab === 'insights' ? viewInsights() : viewBeans();
   $('#view').innerHTML = v;
-  const tabs = [['brew', '☕', 'Brew'], ['history', '📖', 'History'], ['insights', '📈', 'Insights'], ['beans', '🫘', 'Beans']];
+  const tabs = [['brew', '☕', 'Brew'], ['history', '📖', 'History'], ['insights', '📈', 'Insights'], ['beans', '⚙️', 'Gear']];
   $('#nav').innerHTML = tabs.map(([k, i, l]) => `<button class="${ui.tab === k ? 'on' : ''}" data-act="tab" data-tab="${k}"><span>${i}</span>${l}</button>`).join('');
   updateWake();
 }
