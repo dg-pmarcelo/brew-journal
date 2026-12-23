@@ -19,3 +19,7 @@ Static files only: `index.html`, `styles.css`, `app.js`. Point Vercel or GitHub 
 ## Try it
 
 Brew tab → "Load sample data" adds one bag and six brews (the latest is pending taste), so Insights and "Clone Yesterday's Brew" work immediately.
+
+## Icons
+
+`icon.svg` is the source. `icon-192.png`, `icon-512.png` and `apple-touch-icon.png` (180px) are rendered from it. The artwork stays inside the central safe zone so it works as a maskable icon.

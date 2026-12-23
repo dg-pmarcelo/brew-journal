@@ -18,7 +18,7 @@ brew-journal is a mobile-first, zero-backend web app for logging daily Moka pot 
 ## Boundaries
 
 - **Ask first:** adding a dependency, build step, framework, or backend; changing the stored data shape; adding a new top-level file.
-- **Never:** rename the `brewjournal.v1` storage key or change record fields without a migration that keeps existing data; commit secrets; edit `icon-*.png` by hand.
+- **Never:** rename the `brewjournal.v1` storage key or change record fields without a migration that keeps existing data; commit secrets; edit the PNG icons by hand (re-render them from `icon.svg`).
 - **Always:** keep it usable one-handed on a phone (large tap targets, dark low-contrast palette); escape user text with `esc()` before putting it in HTML; update `README.md` when behavior changes.
 
 ## Data and offline
