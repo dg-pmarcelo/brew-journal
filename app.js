@@ -434,10 +434,14 @@ function viewInsights() {
 function viewBeans() {
   return viewBags() + viewPots();
 }
+function section(key, title, count, addAct, addLabel, body) {
+  const closed = !!(prefs.collapsed || {})[key];
+  return `<div class="sechead"><button type="button" class="fold" data-act="toggleSec" data-sec="${key}" aria-expanded="${!closed}">
+    <span class="sec-title">${title} <span class="muted small">(${count})</span></span><span class="muted">${closed ? '▸' : '▾'}</span></button>
+    <button class="btn sm primary addbtn" data-act="${addAct}">${addLabel}</button></div>${closed ? '' : body}`;
+}
 function viewPots() {
-  let h = `<div class="row between" style="margin-top:22px"><h2>Moka pots</h2><button class="btn sm primary" data-act="potNew">+ Add pot</button></div>`;
-  if (!S.pots.length) return h + '<div class="empty">No pots yet. Add the one you brew with.</div>';
-  return h + S.pots.map(p => {
+  const body = !S.pots.length ? '<div class="empty">No pots yet. Add the one you brew with.</div>' : S.pots.map(p => {
     const bs = S.brews.filter(x => x.potId === p.id), a = avg(bs.filter(x => x.rating != null).map(x => x.rating));
     const note = BREW_RULES.pot_materials[p.material]?.note;
     return `<div class="card${p.active ? ' accent' : ''}"><div class="banner"><div><div class="title">${esc(p.name)}</div>
@@ -448,11 +452,10 @@ function viewPots() {
       <div class="row gap">${p.active ? '' : `<button class="btn sm" data-act="potActive" data-id="${p.id}">Set active</button>`}
       <button class="btn sm ghost" data-act="potEdit" data-id="${p.id}">Edit</button><button class="btn sm danger" data-act="potDel" data-id="${p.id}">Delete</button></div></div>`;
   }).join('');
+  return section('pots', 'Moka pots', S.pots.length, 'potNew', '+ Add pot', body);
 }
 function viewBags() {
-  let h = `<div class="row between"><h2>Beans</h2><button class="btn sm primary" data-act="beanNew">+ Add bag</button></div>`;
-  if (!S.beans.length) return h + '<div class="empty">No bags yet. Add one to link your brews.</div>';
-  return h + S.beans.map(b => {
+  const body = !S.beans.length ? '<div class="empty">No bags yet. Add one to link your brews.</div>' : S.beans.map(b => {
     const bs = S.brews.filter(x => x.beanId === b.id), r = bs.filter(x => x.rating != null).map(x => x.rating), a = avg(r);
     return `<div class="card${b.active ? ' accent' : ''}"><div class="banner"><div><div class="title">${esc(b.name)}</div>
       <div class="small muted">${esc(b.roaster)}</div></div>${b.active ? '<span class="badge accent">Active</span>' : ''}</div>
@@ -461,6 +464,7 @@ function viewBags() {
       <div class="row gap">${b.active ? '' : `<button class="btn sm" data-act="beanActive" data-id="${b.id}">Set active</button>`}
       <button class="btn sm ghost" data-act="beanEdit" data-id="${b.id}">Edit</button><button class="btn sm danger" data-act="beanDel" data-id="${b.id}">Delete</button></div></div>`;
   }).join('');
+  return section('beans', 'Beans', S.beans.length, 'beanNew', '+ Add bag', body);
 }
 
 /* ---------- modal ---------- */
@@ -629,6 +633,7 @@ document.addEventListener('click', e => {
   if (ds.clearex) { target(sc).extraction = null; persistScope(sc); return refresh(sc); }
   switch (ds.act) {
     case 'tab': ui.tab = ds.tab; render(); window.scrollTo(0, 0); break;
+    case 'toggleSec': setPref('collapsed', { ...(prefs.collapsed || {}), [ds.sec]: !(prefs.collapsed || {})[ds.sec] }); render(); break;
     case 'toggleBackup': setPref('backupOpen', !prefs.backupOpen); render(); break;
     case 'toggleInfo': setPref('infoCollapsed', !prefs.infoCollapsed); render(); break;
     case 'clone': cloneYesterday(); break;
