@@ -5,8 +5,6 @@
 const KEY = 'brewjournal.v1';
 const OPT = {
   puck: ['Level shake', 'Finger swipe', 'WDT', 'Filter paper'],
-  heatInit: ['Low', 'Med-Low', 'Med'],
-  heatMod: ['Constant Low', 'Med -> Drop Low', 'On/Off Surfing'],
   end: ['Blonde transition', 'First gurgle', 'Sputtered'],
   body: ['Watery', 'Syrupy', 'Heavy/Muddy'],
   issues: ['Channeling', 'Burnt/Metallic', 'Sputtered Early', 'Weak/Hollow', 'Astringent', 'Stalled / No flow'],
@@ -15,7 +13,7 @@ const OPT = {
   cups: Object.keys(BREW_RULES.pot_sizes_ml),
   material: Object.keys(BREW_RULES.pot_materials),
 };
-const INPUT_FIELDS = ['waterTemp', 'waterAmount', 'coffeeDose', 'grind', 'puckPrep', 'heatInitial', 'heatMod'];
+const INPUT_FIELDS = ['waterTemp', 'waterAmount', 'coffeeDose', 'grind', 'puckPrep'];
 const RATING_COLORS = { 1: '#c0605a', 2: '#c98a5a', 3: '#c9b45a', 4: '#8fb85f', 5: '#5fb87a' };
 
 /* ---------- helpers ---------- */
@@ -38,7 +36,7 @@ const clone = o => JSON.parse(JSON.stringify(o));
 /* ---------- state ---------- */
 function newDraft() {
   return {
-    waterTemp: null, waterAmount: null, coffeeDose: 20, grind: 14, puckPrep: [], heatInitial: null, heatMod: null,
+    waterTemp: null, waterAmount: null, coffeeDose: 20, grind: 14, puckPrep: [],
     tFirstDrop: null, tTotal: null, endState: null, quench: false, yield: null,
     extraWater: null, cream: null, milk: null, syrup: null, drinkRating: null,
     rating: null, extraction: null, body: null, issues: [], notes: '',
@@ -96,8 +94,6 @@ function diffs(prev, cur, skipUnset) {
   chk('coffeeDose', 'Dose', v => v + 'g');
   chk('waterTemp', 'Temp', v => v + '°C');
   chk('waterAmount', 'Water', v => v + 'g');
-  chk('heatInitial', 'Heat');
-  chk('heatMod', 'Mod');
   const pa = prev.puckPrep || [], pb = cur.puckPrep || [];
   const add = pb.filter(x => !pa.includes(x)), rem = pa.filter(x => !pb.includes(x));
   if (add.length || rem.length) out.push('Puck ' + [...add.map(x => '+' + x), ...rem.map(x => '−' + x)].join(' '));
@@ -202,7 +198,6 @@ const HINTS = {
   dose: 'Grams of dry coffee in the basket. Level it, do not tamp.',
   waterTemp: 'Temperature of the water you pour into the base, in °C. Hotter water means less time on the stove.',
   waterAmount: 'How much water goes in the base, in g or mL. Keep it below the safety valve. Leftover is worked out for you as water − yield.',
-  heatMod: 'What you do to the flame after it starts. "Med -> Drop Low": start at medium, then turn to low. "On/Off Surfing": pulse the burner to keep a gentle flow.',
   puck: 'How you prepared the grounds: level shake, finger swipe, WDT (stirring with a needle to break clumps), or a paper filter on top.',
   tFirstDrop: 'Seconds from START (heat on) until the first coffee drips out. Filled in for you by the timer.',
   tTotal: 'Seconds from first drop until you cut the heat. Filled in for you by the timer.',
@@ -252,9 +247,6 @@ function inputsForm(sc, o) {
   return `
   <div class="two">${stepper(sc, 'grind', o.grind, 1, 'Grind (clicks)', 1, 40, 'grind', 14, wasOf(sc, o, 'grind'))}${stepper(sc, 'coffeeDose', o.coffeeDose, 0.5, 'Dose (g)', 5, 60, 'dose', 20, wasOf(sc, o, 'coffeeDose', 'g'))}</div>${hintOf('grind')}${hintOf('dose')}
   <div class="two" style="margin-top:10px">${stepper(sc, 'waterTemp', o.waterTemp, 5, 'Water temp (°C)', 20, 100, 'waterTemp', 95, wasOf(sc, o, 'waterTemp', '°C'))}${stepper(sc, 'waterAmount', o.waterAmount, 10, 'Water (g/mL)', 50, 700, 'waterAmount', 250, wasOf(sc, o, 'waterAmount', 'g'))}</div>${hintOf('waterTemp')}${hintOf('waterAmount')}
-  <h3>Heat profile</h3>
-  <div class="small muted" style="margin-bottom:6px">Initial heat ${wasTag(sc, o, 'heatInitial')}</div>${pills(sc, 'heatInitial', OPT.heatInit, o.heatInitial)}
-  <div class="small muted" style="margin:10px 0 6px">Modulation ${info('heatMod')} ${wasTag(sc, o, 'heatMod')}</div>${hintOf('heatMod')}${pills(sc, 'heatMod', OPT.heatMod, o.heatMod)}
   <h3>Puck prep ${info('puck')} ${wasTag(sc, o, 'puckPrep')}</h3>${hintOf('puck')}${pills(sc, 'puckPrep', OPT.puck, o.puckPrep, { multi: true })}`;
 }
 function finishForm(sc, o) {
@@ -602,7 +594,7 @@ function seed() {
   if (!potById('seed-pot')) S.pots.push({ id: 'seed-pot', name: 'Diego 6-cup', brand: 'Diego', cups: 6, material: 'Stainless steel', active: !activePot(), seed: true });
   const base = { waterAmount: 200, coffeeDose: 20, quench: true };
   const rows = [
-    // day offset, grind, temp °C, heatInit, heatMod, puck, first, total, end, yield, rating /10, extraction, body, issues, notes
+    // day offset, grind, temp °C, (heat, no longer recorded), (heat, no longer recorded), puck, first, total, end, yield, rating /10, extraction, body, issues, notes
     [-6, 12, 90, 'Med', 'Med -> Drop Low', ['Level shake'], 140, 98, 'Sputtered', 130, 4, 5, 'Heavy/Muddy', ['Burnt/Metallic', 'Sputtered Early'], 'Harsh and smoky.'],
     [-5, 13, 90, 'Med-Low', 'Constant Low', ['Level shake', 'Filter paper'], 165, 84, 'Blonde transition', 142, 6, 4, 'Syrupy', ['Astringent'], 'Better but dry finish.'],
     [-4, 14, 100, 'Med-Low', 'Med -> Drop Low', ['Level shake', 'Filter paper'], 120, 70, 'Blonde transition', 150, 8, 3, 'Syrupy', [], 'Sweet, chocolatey.', { extraWater: 40, milk: 30, drinkRating: 9 }],
@@ -612,7 +604,7 @@ function seed() {
   ];
   rows.forEach(r => {
     const d = new Date(); d.setDate(d.getDate() + r[0]); d.setHours(7, 10 + Math.abs(r[0]) * 3, 0, 0);
-    S.brews.push({ ...base, id: uid(), seed: true, ts: d.getTime(), beanId: bid, potId: 'seed-pot', grind: r[1], waterTemp: r[2], heatInitial: r[3], heatMod: r[4], puckPrep: r[5],
+    S.brews.push({ ...base, id: uid(), seed: true, ts: d.getTime(), beanId: bid, potId: 'seed-pot', grind: r[1], waterTemp: r[2], puckPrep: r[5],
       tFirstDrop: r[6], tTotal: r[7], endState: r[8], yield: r[9], rating: r[10], extraction: r[11], body: r[12], issues: r[13], notes: r[14], ...(r[15] || {}) });
   });
   save(); render(); toast('Sample data loaded');
@@ -623,6 +615,7 @@ function unseed() {
 
 /* ---------- export / import ---------- */
 function exportCSV() {
+  // heat_initial and heat_modulation are no longer recorded; the columns stay so older brews keep their values in exports.
   const cols = ['id', 'date', 'pot', 'pot_cups', 'pot_material', 'bean_roaster', 'bean_name', 'roast_level', 'roast_date', 'days_off_roast', 'water_temp_c', 'water_amount', 'coffee_dose_g', 'grind', 'puck_prep',
     'heat_initial', 'heat_modulation', 'time_to_first_drop_s', 'total_brew_time_s', 'end_state', 'quench', 'yield', 'yield_ratio', 'leftover_water_g', 'coffee_rating', 'extraction', 'body', 'issues', 'notes', 'extra_water', 'cream', 'milk', 'syrup', 'drink_rating'];
   const q = v => { v = v == null ? '' : String(v); return /[",\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
