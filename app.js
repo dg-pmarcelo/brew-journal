@@ -495,10 +495,12 @@ function renderModal() {
 }
 
 /* ---------- render ---------- */
+// Moka pot silhouette for the Gear tab. Uses currentColor so it follows the tab's active/inactive color.
+const POT_ICON = `<svg viewBox="150 82 250 352" fill="currentColor" aria-hidden="true"><path d="M314 206c64 0 72 32 68 70-4 38-20 52-76 52" fill="none" stroke="currentColor" stroke-width="24" stroke-linecap="round"/><path d="M196 186 170 190 198 204 214 298h84l16-112z" stroke="currentColor" stroke-width="6" stroke-linejoin="round"/><rect x="188" y="168" width="136" height="24" rx="9"/><rect x="242" y="142" width="28" height="30" rx="11"/><rect x="202" y="292" width="108" height="20" rx="5"/><path d="M212 312h88l38 116H174z" stroke="currentColor" stroke-width="6" stroke-linejoin="round"/></svg>`;
 function render() {
   const v = ui.tab === 'brew' ? viewBrew() : ui.tab === 'history' ? viewHistory() : ui.tab === 'insights' ? viewInsights() : viewBeans();
   $('#view').innerHTML = v;
-  const tabs = [['brew', '☕', 'Brew'], ['history', '📖', 'History'], ['insights', '📈', 'Insights'], ['beans', '⚙️', 'Gear']];
+  const tabs = [['brew', '☕', 'Brew'], ['history', '📖', 'History'], ['insights', '📈', 'Insights'], ['beans', POT_ICON, 'Gear']];
   $('#nav').innerHTML = tabs.map(([k, i, l]) => `<button class="${ui.tab === k ? 'on' : ''}" data-act="tab" data-tab="${k}"><span>${i}</span>${l}</button>`).join('');
   updateWake();
 }
